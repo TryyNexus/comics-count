@@ -183,6 +183,17 @@ app.post('/api/cloud-sync/sync-now', async (req, res) => {
   }
 });
 
+app.get('/api/cloud-sync/export-sqlite', (req, res) => {
+  try {
+    const buf = serializeDatabase();
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', 'attachment; filename="comics_count.db"');
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // -------------------------------------------------------------
 // AUTHENTICATION ROUTES (LOGIN, REGISTER, ME)
 // -------------------------------------------------------------

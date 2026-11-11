@@ -156,6 +156,28 @@ async function supabaseUploadFile(remotePath, buffer, contentType = 'application
  * GITHUB GIST IMPLEMENTATION (inclusa cronologia revisioni)
  * =========================================================================
  */
+async function githubFetch(url, token) {
+  if (token && !syncState.tokenExpired) {
+    const res = await fetch(url, {
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'User-Agent': 'Comics-Count-Sync'
+      }
+    });
+    if (res.status !== 401) {
+      return res;
+    }
+    syncState.tokenExpired = true;
+    console.warn('[CloudSync] GITHUB_TOKEN scaduto o revocato (401). Passo alla lettura diretta del Gist senza header Authorization...');
+  }
+
+  return fetch(url, {
+    headers: {
+      'User-Agent': 'Comics-Count-Sync'
+    }
+  });
+}
+
 async function extractBufferFromGistData(data, token) {
   const fileObj = data && data.files && (data.files['comics_count.db.b64'] || data.files['comics_count.db']);
   if (!fileObj) {
@@ -164,12 +186,7 @@ async function extractBufferFromGistData(data, token) {
 
   let base64Content = fileObj.content;
   if ((fileObj.truncated || !base64Content) && fileObj.raw_url) {
-    const rawRes = await fetch(fileObj.raw_url, {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'User-Agent': 'Comics-Count-Sync'
-      }
-    });
+    const rawRes = await githubFetch(fileObj.raw_url, token);
     if (!rawRes.ok) {
       throw new Error(`GitHub Gist raw_url fetch fallito [${rawRes.status}]`);
     }
@@ -183,36 +200,56 @@ async function extractBufferFromGistData(data, token) {
 async function githubDownloadGist(version = null) {
   const token = process.env.GITHUB_TOKEN;
   const gistId = process.env.GIST_ID;
-  const url = version
-    ? `https://api.github.com/gists/${gistId}/${version}`
-    : `https://api.github.com/gists/${gistId}`;
 
-  const res = await fetch(url, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'User-Agent': 'Comics-Count-Sync'
+  // 1. Tentativo primario via API (con fallback automatico senza Authorization se il token è scaduto)
+  try {
+    const url = version
+      ? `https://api.github.com/gists/${gistId}/${version}`
+      : `https://api.github.com/gists/${gistId}`;
+
+    const res = await githubFetch(url, token);
+    if (res.ok) {
+      const data = await res.json();
+      const buf = await extractBufferFromGistData(data, token);
+      if (buf && buf.length > 100) return buf;
     }
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`GitHub Gist fetch fallito [${res.status}]: ${errText}`);
+  } catch (apiErr) {
+    console.warn(`[CloudSync] Avviso fetch API Gist (${version || 'HEAD'}):`, apiErr.message);
   }
 
-  const data = await res.json();
-  return extractBufferFromGistData(data, token);
+  // 2. Fallback diretto via CDN raw di GitHub Gist (nessun rate-limit API e nessun token richiesto)
+  const rawUrls = version
+    ? [
+        `https://gist.githubusercontent.com/TryyNexus/${gistId}/raw/${version}/comics_count.db.b64`,
+        `https://gist.github.com/${gistId}/raw/${version}/comics_count.db.b64`
+      ]
+    : [
+        `https://gist.githubusercontent.com/TryyNexus/${gistId}/raw/comics_count.db.b64`,
+        `https://gist.github.com/${gistId}/raw/comics_count.db.b64`
+      ];
+
+  for (const rawUrl of rawUrls) {
+    try {
+      const rawRes = await fetch(rawUrl, {
+        headers: { 'User-Agent': 'Comics-Count-Sync' }
+      });
+      if (rawRes.ok) {
+        const b64Text = await rawRes.text();
+        if (b64Text && b64Text.trim().length > 100) {
+          return Buffer.from(b64Text.trim(), 'base64');
+        }
+      }
+    } catch (e) {}
+  }
+
+  throw new Error(`Impossibile scaricare il Gist (${version || 'HEAD'}) né via API né via Raw URL`);
 }
 
 async function githubGetGistCommits(perPage = 15) {
   const token = process.env.GITHUB_TOKEN;
   const gistId = process.env.GIST_ID;
 
-  const res = await fetch(`https://api.github.com/gists/${gistId}/commits?per_page=${perPage}`, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'User-Agent': 'Comics-Count-Sync'
-    }
-  });
+  const res = await githubFetch(`https://api.github.com/gists/${gistId}/commits?per_page=${perPage}`, token);
 
   if (!res.ok) {
     const errText = await res.text();
@@ -351,15 +388,48 @@ async function recoverBestGistDatabase(options = {}) {
       return res;
     }
 
-    const commits = await githubGetGistCommits(commitsLimit);
     let bestVersion = null;
     let bestCommittedAt = null;
     let bestBuffer = null;
     let bestCheck = null;
     const candidatesForSalvage = [];
 
+    // 1. Scarica innanzitutto la versione corrente di testa (HEAD) del Gist
+    try {
+      const headBuf = await githubDownloadGist(null);
+      if (headBuf) {
+        const headCheck = validateBufferIntegrity(headBuf);
+        console.log(`[CloudSync] Revisione Gist HEAD: valid=${headCheck.valid}, comics=${headCheck.comicsCount ?? 'N/A'}, maxId=${headCheck.maxComicId ?? 'N/A'}, maxUpdated=${headCheck.maxUpdatedAt ?? 'N/A'}`);
+        if (headCheck.valid) {
+          bestVersion = 'HEAD';
+          bestCommittedAt = 'latest';
+          bestBuffer = headBuf;
+          bestCheck = headCheck;
+        } else {
+          candidatesForSalvage.push({ version: 'HEAD', committedAt: 'latest', buf: headBuf, valid: false });
+        }
+      }
+    } catch (headErr) {
+      console.warn('[CloudSync] Avviso download HEAD Gist:', headErr.message);
+    }
+
+    // 2. Controlla la cronologia dei commit (se disponibile e non limitata da rate-limit)
+    let commits = [];
+    try {
+      const effectiveLimit = syncState.tokenExpired ? Math.min(commitsLimit, 6) : commitsLimit;
+      commits = await githubGetGistCommits(effectiveLimit);
+    } catch (commitsErr) {
+      console.warn('[CloudSync] Impossibile leggere la lista commit del Gist (uso HEAD):', commitsErr.message);
+    }
+
     for (let i = 0; i < commits.length; i++) {
       const c = commits[i];
+      // Se i === 0 e abbiamo già letto HEAD con successo, aggiorna i metadati di versione senza riscaricare
+      if (i === 0 && bestVersion === 'HEAD' && bestCheck && bestCheck.valid) {
+        bestVersion = c.version;
+        bestCommittedAt = c.committed_at;
+        continue;
+      }
       try {
         const buf = await githubDownloadGist(c.version);
         if (!buf) continue;
@@ -373,7 +443,6 @@ async function recoverBestGistDatabase(options = {}) {
             bestBuffer = buf;
             bestCheck = check;
           }
-          // Tieni anche il primo commit valido se diverso da bestVersion per unire eventuali vendite/letture recenti
           if (i < 4) {
             candidatesForSalvage.push({ version: c.version, committedAt: c.committed_at, buf, valid: true });
           }
@@ -386,7 +455,7 @@ async function recoverBestGistDatabase(options = {}) {
     }
 
     if (bestBuffer && bestCheck && bestCheck.valid) {
-      console.log(`[CloudSync] Selezionata migliore revisione Gist ${bestVersion.slice(0, 8)} (${bestCommittedAt}) con ${bestCheck.comicsCount} fumetti (maxId=${bestCheck.maxComicId}). Ripristino in corso...`);
+      console.log(`[CloudSync] Selezionata migliore revisione Gist ${String(bestVersion).slice(0, 8)} (${bestCommittedAt}) con ${bestCheck.comicsCount} fumetti (maxId=${bestCheck.maxComicId}). Ripristino in corso...`);
       const replaceFn = config.replaceDbWithBuffer || (config.db && config.db.replaceDbWithBuffer);
       let replaceRes;
       if (typeof replaceFn === 'function') {
@@ -403,7 +472,6 @@ async function recoverBestGistDatabase(options = {}) {
       const mergeFn = config.mergeSalvagedIntoDb || (config.db && config.db.mergeSalvagedIntoDb);
 
       if (salvageCorrupted && typeof salvageFn === 'function' && typeof mergeFn === 'function' && candidatesForSalvage.length > 0) {
-        // Ordine cronologico dal più vecchio al più recente
         const ordered = candidatesForSalvage
           .filter(item => item.version !== bestVersion)
           .slice()
@@ -419,10 +487,10 @@ async function recoverBestGistDatabase(options = {}) {
             totalSalvaged.addedSales += mRes.addedSales || 0;
             totalSalvaged.addedReadings += mRes.addedReadings || 0;
             if (mRes.addedComics > 0 || mRes.addedUsers > 0 || mRes.addedSales > 0 || mRes.addedReadings > 0) {
-              console.log(`[CloudSync] Salvage da ${item.version.slice(0, 8)} (${item.committedAt}): +${mRes.addedComics} fumetti, +${mRes.addedUsers} utenti, +${mRes.addedSales} vendite, +${mRes.addedReadings} letture`);
+              console.log(`[CloudSync] Salvage da ${String(item.version).slice(0, 8)} (${item.committedAt}): +${mRes.addedComics} fumetti, +${mRes.addedUsers} utenti, +${mRes.addedSales} vendite, +${mRes.addedReadings} letture`);
             }
           } catch (sErr) {
-            console.warn(`[CloudSync] Avviso salvage su ${item.version.slice(0, 8)}:`, sErr.message);
+            console.warn(`[CloudSync] Avviso salvage su ${String(item.version).slice(0, 8)}:`, sErr.message);
           }
         }
       }
@@ -439,10 +507,12 @@ async function recoverBestGistDatabase(options = {}) {
       syncState.dbStats = finalHealth;
       syncState.lastSyncTime = new Date().toISOString();
       syncState.lastSyncStatus = 'success';
-      syncState.lastError = null;
+      syncState.lastError = syncState.tokenExpired
+        ? 'GITHUB_TOKEN scaduto (401): backup del Gist ripristinato con successo in sola lettura. Rigenera GITHUB_TOKEN su GitHub e aggiornalo su Render per riattivare il salvataggio automatico.'
+        : null;
 
-      // Se la revisione migliore non era l'ultima o abbiamo recuperato righe extra, riallinea subito il Gist
-      if ((commits.length > 0 && bestVersion !== commits[0].version) || totalSalvaged.addedComics > 0 || totalSalvaged.addedSales > 0) {
+      // Se la revisione migliore non era l'ultima o abbiamo recuperato righe extra (e il token non è scaduto), riallinea subito il Gist
+      if (!syncState.tokenExpired && ((commits.length > 0 && bestVersion !== commits[0].version) || totalSalvaged.addedComics > 0 || totalSalvaged.addedSales > 0)) {
         console.log(`[CloudSync] Riallineo il Gist con il database completo e risanato...`);
         await syncDatabaseNow();
       }
@@ -500,7 +570,7 @@ async function initCloudSync(opts) {
     const result = await recoverBestGistDatabase({ commitsLimit: 25, salvageCorrupted: true });
     if (result && result.success) {
       console.log(`[CloudSync] Database ripristinato e verificato con successo (${result.comicsCount} fumetti)!`);
-    } else {
+    } else if (!syncState.tokenExpired) {
       console.log('[CloudSync] Nessun database remoto valido trovato. Eseguo upload del database locale sano...');
       await syncDatabaseNow();
     }
@@ -515,8 +585,9 @@ async function initCloudSync(opts) {
   // Protezione anti-SIGTERM durante il rolling deploy su Render:
   // Il vecchio container viene terminato da Render 2-10 secondi dopo l'avvio del nuovo container
   // e potrebbe caricare il suo DB corrotto su SIGTERM. Verifica dopo 15s e 35s che il Gist sia sano.
-  if (syncState.provider === 'github') {
+  if (syncState.provider === 'github' && !syncState.tokenExpired) {
     const postDeployGuard = async (label) => {
+      if (syncState.tokenExpired) return;
       try {
         const latestBuf = await githubDownloadGist();
         const latestCheck = validateBufferIntegrity(latestBuf);
