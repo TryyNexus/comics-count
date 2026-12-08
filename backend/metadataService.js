@@ -400,63 +400,111 @@ async function searchMetadata(title, issue = '', publisher = '') {
 }
 
 // -------------------------------------------------------------
-// DOWNLOAD & CACHE COVER (WITH HOVISTOCOSE REFERER SUPPORT)
+// DOWNLOAD & CACHE COVER (WITH REDIRECTS & HOVISTOCOSE REFERER)
 // -------------------------------------------------------------
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Fetches an external image stream following HTTP/HTTPS redirects (up to maxRedirects)
+ * and rejects HTML error pages so callers never cache or proxy an HTML redirect/404 page.
+ */
+function fetchRemoteImageStream(imageUrl, maxRedirects = 5) {
+  return new Promise((resolve, reject) => {
+    const requestUrl = (currentUrl, redirectsLeft) => {
+      try {
+        const urlObj = new URL(currentUrl);
+        if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
+          return reject(new Error('Unsupported URL protocol'));
+        }
+        const client = urlObj.protocol === 'https:' ? https : http;
+        const headers = {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        };
+        if (currentUrl.includes('hovistocose.it')) {
+          headers['Referer'] = 'https://www.hovistocose.it/';
+        }
+
+        const req = client.get(currentUrl, { headers, timeout: 12000 }, (res) => {
+          const status = res.statusCode || 0;
+          if (REDIRECT_STATUSES.has(status) && res.headers.location && redirectsLeft > 0) {
+            const nextUrl = new URL(res.headers.location, currentUrl).href;
+            res.resume();
+            requestUrl(nextUrl, redirectsLeft - 1);
+            return;
+          }
+
+          if (status !== 200) {
+            res.resume();
+            const err = new Error(`Upstream HTTP ${status}`);
+            err.statusCode = status;
+            return reject(err);
+          }
+
+          const contentType = String(res.headers['content-type'] || '').toLowerCase();
+          if (contentType.startsWith('text/html')) {
+            res.resume();
+            const err = new Error(`Upstream returned non-image content-type: ${contentType}`);
+            err.statusCode = 502;
+            return reject(err);
+          }
+
+          resolve(res);
+        });
+
+        req.on('error', reject);
+        req.on('timeout', () => {
+          req.destroy(new Error('Request timeout'));
+        });
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    requestUrl(imageUrl, maxRedirects);
+  });
+}
 
 async function downloadAndCacheCover(imageUrl, comicId = 'temp') {
   if (!imageUrl) return null;
 
-  return new Promise((resolve) => {
+  try {
+    const urlObj = new URL(imageUrl);
+    const ext = path.extname(urlObj.pathname).split('?')[0] || '.jpg';
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext.toLowerCase()) ? ext.toLowerCase() : '.jpg';
+    const fileName = `cover_${comicId}_${Date.now()}${safeExt}`;
+    const targetPath = path.join(COVERS_DIR, fileName);
+
+    const remoteRes = await fetchRemoteImageStream(imageUrl, 5);
+    await new Promise((resolve, reject) => {
+      const fileStream = fs.createWriteStream(targetPath);
+      remoteRes.on('error', (err) => {
+        fileStream.destroy();
+        reject(err);
+      });
+      fileStream.on('error', reject);
+      fileStream.on('finish', () => {
+        fileStream.close();
+        resolve();
+      });
+      remoteRes.pipe(fileStream);
+    });
+
+    const publicUrl = `/uploads/covers/${fileName}`;
     try {
-      const urlObj = new URL(imageUrl);
-      const client = urlObj.protocol === 'https:' ? https : http;
-
-      const ext = path.extname(urlObj.pathname).split('?')[0] || '.jpg';
-      const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext.toLowerCase()) ? ext.toLowerCase() : '.jpg';
-      const fileName = `cover_${comicId}_${Date.now()}${safeExt}`;
-      const targetPath = path.join(COVERS_DIR, fileName);
-
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-      };
-
-      // Critical: HoVistoCose requires their referer
-      if (imageUrl.includes('hovistocose.it')) {
-        headers['Referer'] = 'https://www.hovistocose.it/';
-      }
-
-      const req = client.get(imageUrl, { headers, timeout: 12000 }, (res) => {
-        if (res.statusCode !== 200) {
-          resolve(null);
-          return;
-        }
-        const fileStream = fs.createWriteStream(targetPath);
-        res.pipe(fileStream);
-        fileStream.on('finish', () => {
-          fileStream.close();
-          const publicUrl = `/uploads/covers/${fileName}`;
-          try {
-            const { uploadCover } = require('./cloudSync');
-            uploadCover(fileName, targetPath).catch(() => {});
-          } catch (e) {}
-          resolve(publicUrl);
-        });
-      });
-
-      req.on('error', () => resolve(null));
-      req.on('timeout', () => {
-        req.destroy();
-        resolve(null);
-      });
-    } catch (e) {
-      resolve(null);
-    }
-  });
+      const { uploadCover } = require('./cloudSync');
+      uploadCover(fileName, targetPath).catch(() => {});
+    } catch (e) {}
+    return publicUrl;
+  } catch (e) {
+    return null;
+  }
 }
 
 module.exports = {
   searchMetadata,
   searchHoVistoCose,
   downloadAndCacheCover,
+  fetchRemoteImageStream,
   COVERS_DIR
 };

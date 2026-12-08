@@ -18,7 +18,7 @@ const {
 const { authMiddleware, generateToken } = require('./auth');
 const { importExcel, findOneDriveExcelPath } = require('./excelImporter');
 const { exportToExcel, exportToJson } = require('./excelExporter');
-const { searchMetadata, downloadAndCacheCover, COVERS_DIR } = require('./metadataService');
+const { searchMetadata, downloadAndCacheCover, fetchRemoteImageStream, COVERS_DIR } = require('./metadataService');
 const { startTunnel, getTunnelUrl, getTunnelStatus } = require('./tunnelService');
 const {
   initCloudSync,
@@ -80,29 +80,26 @@ app.get('/uploads/covers/:filename', async (req, res, next) => {
 
       // Se è un URL HTTP/HTTPS esterno
       if (coverUrl.startsWith('http')) {
-        const client = coverUrl.startsWith('https') ? require('https') : require('http');
-        const headers = {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-        };
-        if (coverUrl.includes('hovistocose.it')) {
-          headers['Referer'] = 'https://www.hovistocose.it/';
-        }
-
-        return client.get(coverUrl, { headers, timeout: 12000 }, (remoteRes) => {
-          if (remoteRes.statusCode === 200) {
-            const fileStream = fs.createWriteStream(localFile);
-            remoteRes.pipe(fileStream);
-            fileStream.on('finish', () => {
-              fileStream.close();
+        try {
+          const remoteRes = await fetchRemoteImageStream(coverUrl, 5);
+          const fileStream = fs.createWriteStream(localFile);
+          remoteRes.on('error', () => {
+            fileStream.destroy();
+            if (!res.headersSent) {
+              res.redirect(`/api/proxy/image?url=${encodeURIComponent(coverUrl)}`);
+            }
+          });
+          remoteRes.pipe(fileStream);
+          fileStream.on('finish', () => {
+            fileStream.close();
+            if (!res.headersSent) {
               res.sendFile(localFile);
-            });
-          } else {
-            // Se fallisce il salvataggio su file, reindirizza al proxy backend
-            res.redirect(`/api/proxy/image?url=${encodeURIComponent(coverUrl)}`);
-          }
-        }).on('error', () => {
-          res.redirect(`/api/proxy/image?url=${encodeURIComponent(coverUrl)}`);
-        });
+            }
+          });
+          return;
+        } catch {
+          return res.redirect(`/api/proxy/image?url=${encodeURIComponent(coverUrl)}`);
+        }
       }
     }
   } catch (err) {
@@ -376,17 +373,18 @@ app.post('/api/comics', authMiddleware, async (req, res) => {
     const {
       title, series, issue_number, variant_info, publisher_id,
       year, month, release_date, purchase_date, cover_price,
-      purchase_price, isbn, ean, upc, cover_url, status, channel, notes
+      purchase_price, isbn, ean, upc, cover_url, local_cover_path, status, channel, notes
     } = req.body;
 
     if (!title || !year || !month) {
       return res.status(400).json({ error: 'Titolo, Anno e Mese sono obbligatori' });
     }
 
-    let localCoverPath = null;
-    if (cover_url && String(cover_url).startsWith('http')) {
+    let localCoverPath = local_cover_path ? String(local_cover_path).trim() : null;
+    if (cover_url && String(cover_url).startsWith('http') && !localCoverPath) {
       try {
-        localCoverPath = await downloadAndCacheCover(cover_url, 'new');
+        const downloaded = await downloadAndCacheCover(cover_url, 'new');
+        if (downloaded) localCoverPath = downloaded;
       } catch (err) {
         console.warn('Cover download skipped:', err.message);
       }
@@ -1314,36 +1312,27 @@ app.post('/api/upload/cover', upload.single('cover'), (req, res) => {
 });
 
 // Proxy image requests to bypass external anti-hotlinking / referer restrictions (e.g. HoVistoCose)
-app.get('/api/proxy/image', (req, res) => {
+app.get('/api/proxy/image', async (req, res) => {
   const imageUrl = req.query.url;
   if (!imageUrl || typeof imageUrl !== 'string') {
     return res.status(400).send('Missing url parameter');
   }
 
   try {
-    const urlObj = new URL(imageUrl);
-    const client = urlObj.protocol === 'https:' ? require('https') : require('http');
-
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    };
-
-    if (imageUrl.includes('hovistocose.it')) {
-      headers['Referer'] = 'https://www.hovistocose.it/';
-    }
-
-    client.get(imageUrl, { headers, timeout: 10000 }, (remoteRes) => {
-      if (remoteRes.statusCode !== 200) {
-        return res.status(remoteRes.statusCode).end();
-      }
-      res.setHeader('Content-Type', remoteRes.headers['content-type'] || 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      remoteRes.pipe(res);
-    }).on('error', () => {
-      res.status(502).end();
+    const remoteRes = await fetchRemoteImageStream(imageUrl, 5);
+    res.setHeader('Content-Type', remoteRes.headers['content-type'] || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    remoteRes.on('error', () => {
+      if (!res.headersSent) res.status(502).end();
+      else res.end();
     });
+    remoteRes.pipe(res);
   } catch (e) {
-    res.status(400).send('Invalid URL');
+    const status = e && e.statusCode && e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 502;
+    if (e && e.message === 'Unsupported URL protocol') {
+      return res.status(400).send('Invalid URL');
+    }
+    res.status(status).end();
   }
 });
 

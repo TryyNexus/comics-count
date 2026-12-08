@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Comic, ComicStatus } from '../types';
 import { getComicCoverUrl, handleCoverError } from '../utils/coverHelper';
 import {
@@ -41,6 +41,10 @@ export const ComicCard: React.FC<ComicCardProps> = ({
 }) => {
   const [imgError, setImgError] = useState(false);
   const coverSrc = getComicCoverUrl(comic);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [coverSrc]);
   const nextStatus: ComicStatus = comic.status === 'Letto' ? 'Da leggere' : 'Letto';
   const badgeClass = BADGE_STYLE[comic.status] || BADGE_STYLE['Acquistato'];
 

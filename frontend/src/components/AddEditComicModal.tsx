@@ -645,30 +645,36 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
               </div>
             </div>
 
-            {(coverUrl || localCoverPath) && (
-              <div className="flex items-center gap-4 p-3 bg-[#16181E] border border-[#282B34] rounded-lg">
-                <div className="w-12 h-18 bg-[#111216] rounded border border-[#2F333E] overflow-hidden shrink-0">
-                  <img
-                    src={getComicCoverUrl({ local_cover_path: localCoverPath, cover_url: coverUrl }) || ''}
-                    alt="Anteprima copertina"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                    onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
-                  />
+            {(coverUrl || localCoverPath) && (() => {
+              const previewSrc = getComicCoverUrl({ local_cover_path: localCoverPath, cover_url: coverUrl }) || '';
+              return (
+                <div className="flex items-center gap-4 p-3 bg-[#16181E] border border-[#282B34] rounded-lg">
+                  <div className="w-12 h-18 bg-[#111216] rounded border border-[#2F333E] overflow-hidden shrink-0">
+                    {previewSrc && (
+                      <img
+                        key={previewSrc}
+                        src={previewSrc}
+                        alt="Anteprima copertina"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                        onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
+                      />
+                    )}
+                  </div>
+                  <div className="text-xs space-y-1 min-w-0">
+                    <div className="font-semibold text-[#F3F4F6]">Anteprima copertina</div>
+                    <div className="text-[#9CA3AF] text-[11px] truncate max-w-md">{coverUrl || localCoverPath}</div>
+                    <button
+                      type="button"
+                      onClick={() => { setCoverUrl(''); setLocalCoverPath(''); }}
+                      className="text-[11px] text-[#EF4444] hover:underline font-medium cursor-pointer"
+                    >
+                      Rimuovi copertina
+                    </button>
+                  </div>
                 </div>
-                <div className="text-xs space-y-1 min-w-0">
-                  <div className="font-semibold text-[#F3F4F6]">Anteprima copertina</div>
-                  <div className="text-[#9CA3AF] text-[11px] truncate max-w-md">{coverUrl || localCoverPath}</div>
-                  <button
-                    type="button"
-                    onClick={() => { setCoverUrl(''); setLocalCoverPath(''); }}
-                    className="text-[11px] text-[#EF4444] hover:underline font-medium cursor-pointer"
-                  >
-                    Rimuovi copertina
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div>
               <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Note / Edizione</label>
