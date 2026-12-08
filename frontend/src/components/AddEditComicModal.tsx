@@ -32,6 +32,78 @@ const MONTHS = [
 
 const YEARS = ['2023', '2024', '2025', '2026', '2027'];
 
+function resolvePublisherId(
+  publishers: Publisher[],
+  rawPublisher?: string | null,
+  comicTitle?: string | null
+): number | '' {
+  if (!publishers || publishers.length === 0) return '';
+
+  const findByName = (name: string) =>
+    publishers.find(p => p.name.trim().toLowerCase() === name.toLowerCase());
+
+  const pubRaw = (rawPublisher || '').trim();
+  const titleRaw = (comicTitle || '').trim();
+
+  // 1. Esplicit match su editore / etichetta (priorità DC / Marvel / Manga prima di Panini generico)
+  if (pubRaw && !/panini\s*\/\s*dc\s*\/\s*marvel/i.test(pubRaw)) {
+    if (/\bdc\b|dc\s*comics|rw[\s-]*lion|vertigo|black\s*label/i.test(pubRaw)) {
+      const dc = findByName('dc');
+      if (dc) return dc.id;
+    }
+    if (/\bmarvel\b/i.test(pubRaw)) {
+      const marvel = findByName('marvel');
+      if (marvel) return marvel.id;
+    }
+    if (/planet\s*manga|\bmanga\b|mangadex/i.test(pubRaw)) {
+      const manga = findByName('manga');
+      if (manga) return manga.id;
+    }
+
+    const pubLower = pubRaw.toLowerCase();
+    const sorted = [...publishers]
+      .filter(p => p.name.trim().toLowerCase() !== 'altro')
+      .sort((a, b) => b.name.length - a.name.length);
+
+    for (const p of sorted) {
+      const pNameLower = p.name.trim().toLowerCase();
+      if (pubLower.includes(pNameLower) || (pubLower.length >= 2 && pNameLower.includes(pubLower))) {
+        return p.id;
+      }
+    }
+  }
+
+  // 2. Fallback euristico sul titolo (utile mentre l'utente digita o quando il fornitore è generico)
+  if (titleRaw) {
+    if (
+      /\b(batman|superman|wonder\s*woman|aquaman|green\s*lantern|lanterna\s*verde|justice\s*league|nightwing|robin|joker|harley\s*quinn|catwoman|batgirl|teen\s*titans|green\s*arrow|freccia\s*verde|shazam|swamp\s*thing|sandman|watchmen|martian\s*manhunter|supergirl|flash|gotham|detective\s*comics|action\s*comics|absolute\s+(batman|superman|wonder\s*woman|flash|green\s*lantern|martian))\b/i.test(
+        titleRaw
+      )
+    ) {
+      const dc = findByName('dc');
+      if (dc) return dc.id;
+    }
+    if (
+      /\b(spider-?man|x-?men|avengers|iron\s*man|daredevil|deadpool|wolverine|venom|thor|hulk|captain\s*america|fantastic\s*four|fantastici\s*4|black\s*panther|doctor\s*strange|punisher|moon\s*knight|carnage|miles\s*morales|silver\s*surfer|guardiani\s*della\s*galassia|guardians\s*of\s*the\s*galaxy)\b/i.test(
+        titleRaw
+      )
+    ) {
+      const marvel = findByName('marvel');
+      if (marvel) return marvel.id;
+    }
+    if (
+      /\b(jujutsu|chainsaw\s*man|berserk|one\s*piece|gachiakuta|shangri|inazuma|dragon\s*ball|naruto|bleach|saint\s*seiya|wistoria|sakamoto|dandadan|kagurabachi|blue\s*lock|my\s*hero\s*academia|demon\s*slayer|attack\s*on\s*titan|tokyo\s*ghoul|vinland\s*saga|vagabond|monster|slam\s*dunk|hunter\s*x\s*hunter|jojo|fullmetal|frieren|solo\s*leveling)\b/i.test(
+        titleRaw
+      )
+    ) {
+      const manga = findByName('manga');
+      if (manga) return manga.id;
+    }
+  }
+
+  return '';
+}
+
 export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   isOpen,
   onClose,
@@ -67,11 +139,13 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
 
   const isInitialMount = useRef(true);
   const autoSaveTimerRef = useRef<any>(null);
+  const userPickedPublisherRef = useRef(false);
 
   useEffect(() => {
     isInitialMount.current = true;
     setAutoSaveStatus('idle');
     if (comicToEdit) {
+      userPickedPublisherRef.current = true;
       setTitle(comicToEdit.title || '');
       setSeries(comicToEdit.series || '');
       setIssueNumber(comicToEdit.issue_number || '');
@@ -90,11 +164,12 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
       setChannel(comicToEdit.channel || 'Fumetteria');
       setNotes(comicToEdit.notes || '');
     } else {
+      userPickedPublisherRef.current = false;
       setTitle('');
       setSeries('');
       setIssueNumber('');
       setVariantInfo('');
-      setPublisherId(publishers[0]?.id || '');
+      setPublisherId('');
       setYear(currentYear);
       setMonth(currentMonth);
       setReleaseDate('');
@@ -216,9 +291,9 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
       setCoverPrice(String(res.price));
     }
 
-    if (res.publisher) {
-      const match = publishers.find(p => p.name.toLowerCase().includes(res.publisher!.toLowerCase()));
-      if (match) setPublisherId(match.id);
+    const matchedId = resolvePublisherId(publishers, res.publisher, res.title || title);
+    if (matchedId) {
+      setPublisherId(matchedId);
     }
   };
 
@@ -366,7 +441,16 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                   required
                   placeholder="es. Absolute Batman, Spider-Man Masterseries..."
                   value={title}
-                  onChange={e => setTitle(e.target.value)}
+                  onChange={e => {
+                    const nextTitle = e.target.value;
+                    setTitle(nextTitle);
+                    if (!comicToEdit && !userPickedPublisherRef.current) {
+                      const inferredId = resolvePublisherId(publishers, null, nextTitle);
+                      if (inferredId) {
+                        setPublisherId(inferredId);
+                      }
+                    }
+                  }}
                   className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
@@ -404,8 +488,12 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                   Casa Editrice / Categoria *
                 </label>
                 <select
+                  required
                   value={publisherId}
-                  onChange={e => setPublisherId(e.target.value ? Number(e.target.value) : '')}
+                  onChange={e => {
+                    userPickedPublisherRef.current = true;
+                    setPublisherId(e.target.value ? Number(e.target.value) : '');
+                  }}
                   className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 >
                   <option value="">Seleziona Editore</option>
