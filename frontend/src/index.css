@@ -2,71 +2,90 @@
 
 @layer base {
   :root {
-    --font-display: 'Syne', sans-serif;
-    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    --font-mono: 'Space Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    
-    /* Layered tonal surfaces (Dark Obsidian / Zinc) */
-    --surface-bg: #090a0f;
-    --surface-card: #0f1118;
-    --surface-elevated: #161822;
-    --surface-overlay: #1c1f2e;
-    
-    /* Refined border system */
-    --border-subtle: rgba(255, 255, 255, 0.06);
-    --border-default: rgba(255, 255, 255, 0.10);
-    --border-strong: rgba(255, 255, 255, 0.16);
+    --font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Archivio Editoriale Dark (Opzione 1 Layout + Opzione 2 Palette) */
+    --surface-canvas: #111216;
+    --surface-rail: #16181E;
+    --surface-card: #1A1D24;
+    --surface-elevated: #22262F;
+    --surface-input: #13151A;
+
+    /* Borders */
+    --border-subtle: #252831;
+    --border-default: #2F333E;
+    --border-strong: #3F4452;
+
+    /* Accents */
+    --accent-primary: #EA580C;
+    --accent-primary-hover: #F97316;
+    --accent-amber: #F59E0B;
+    --accent-success: #16A34A;
+    --accent-success-text: #4ADE80;
+    --accent-danger: #EF4444;
+
+    color-scheme: dark;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: var(--surface-bg);
-    color: #e2e8f0;
+    background-color: var(--surface-canvas);
+    color: #F3F4F6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     min-height: 100vh;
     text-rendering: optimizeLegibility;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
   }
 
   h1, h2, h3, .font-display {
-    font-family: var(--font-display);
-    letter-spacing: -0.025em;
+    font-family: var(--font-sans);
+    letter-spacing: -0.02em;
   }
 
   code, pre, .font-mono {
     font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Emil Kowalski style tactile micro-interactions: tactile buttons, subtle spring easing */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile micro-interactions (150-200ms) */
 button, a, input, select, textarea {
   transition-property: color, background-color, border-color, box-shadow, transform, opacity;
   transition-duration: 160ms;
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Tactile button active push */
-.btn-tactile:active, button.active\:scale-98:active {
-  transform: scale(0.975);
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #F59E0B;
+  outline-offset: 2px;
 }
 
-/* Subtle frosted glass surface (Impeccable Taste) */
+.btn-tactile:active, button.active\:scale-98:active {
+  transform: scale(0.98);
+}
+
+/* Flat tonal surface helpers (no decorative glass blur) */
 .glass-surface {
-  background: rgba(15, 17, 24, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
 .glass-surface-elevated {
-  background: rgba(22, 24, 34, 0.85);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: var(--surface-elevated);
   border: 1px solid var(--border-default);
 }
 
-/* Refined custom scrollbar */
+/* Custom dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -77,16 +96,15 @@ button, a, input, select, textarea {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: #2C303A;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: #3D4250;
 }
 
-/* Selection */
 ::selection {
-  background: rgba(99, 102, 241, 0.35);
-  color: #ffffff;
+  background: rgba(234, 88, 12, 0.35);
+  color: #FFFFFF;
 }

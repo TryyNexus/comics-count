@@ -1,15 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MonthlySummary } from '../types';
-import { 
-  Euro, 
-  TrendingUp, 
-  BookOpen, 
-  CheckCircle2, 
-  Target, 
-  ArrowUpRight, 
-  ArrowDownRight,
-  Edit2
-} from 'lucide-react';
+import { Edit2, Check, X } from 'lucide-react';
 import { api } from '../api';
 
 interface KPIBannerProps {
@@ -17,164 +8,178 @@ interface KPIBannerProps {
   onRefresh: () => void;
 }
 
+const fmtEur = (n: number) => `€ ${n.toFixed(2).replace('.', ',')}`;
+
 export const KPIBanner: React.FC<KPIBannerProps> = ({ summary, onRefresh }) => {
   const [isEditingBudget, setIsEditingBudget] = useState(false);
   const [budgetValue, setBudgetValue] = useState(summary?.budget?.toString() || '');
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setBudgetValue(summary?.budget ? summary.budget.toString() : '');
+    setIsEditingBudget(false);
+  }, [summary?.year, summary?.month, summary?.budget]);
 
   if (!summary) return null;
 
-  const handleSaveBudget = async () => {
+  const handleSaveBudget = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setIsSaving(true);
     try {
-      const val = parseFloat(budgetValue) || 0;
+      const val = parseFloat(budgetValue.replace(',', '.')) || 0;
       await api.setBudget(summary.year, summary.month, val);
       setIsEditingBudget(false);
       onRefresh();
-    } catch (e) {
+    } catch {
       alert('Errore nel salvataggio del budget');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const budgetProgress = summary.budget > 0 
+  const hasBudget = summary.budget > 0;
+  const budgetProgress = hasBudget
     ? Math.min(100, Math.round((summary.monthlySpent / summary.budget) * 100))
+    : summary.monthlyCount > 0
+    ? Math.min(100, Math.round((summary.monthlyReadCount / summary.monthlyCount) * 100))
     : 0;
 
-  const isOverBudget = summary.budget > 0 && summary.monthlySpent > summary.budget;
+  const isOverBudget = hasBudget && summary.monthlySpent > summary.budget;
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
-      {/* Spesa Mese */}
-      <div className="glass-surface rounded-2xl p-4.5 relative overflow-hidden group hover:border-white/15 transition-all shadow-xs">
-        <div className="flex items-center justify-between text-slate-400 mb-2">
-          <span className="text-[11px] font-medium tracking-wide text-slate-400">Spesa {summary.month}</span>
-          <div className="w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center">
-            <Euro className="w-3.5 h-3.5" />
-          </div>
-        </div>
-        <div className="text-2xl font-bold text-white tracking-tight font-mono">
-          {summary.monthlySpent.toFixed(2)} <span className="text-sm font-sans font-normal text-slate-400">€</span>
-        </div>
-        {summary.budget > 0 ? (
-          <div className="mt-3">
-            <div className="flex justify-between items-center text-[11px] text-slate-400 mb-1.5 font-mono">
-              <span>Budget: {summary.budget.toFixed(2)} €</span>
-              <span className={isOverBudget ? 'text-rose-400 font-semibold' : 'text-emerald-400 font-medium'}>
-                {budgetProgress}%
-              </span>
-            </div>
-            <div className="w-full bg-white/5 rounded-full h-1 overflow-hidden">
-              <div 
-                className={`h-full rounded-full transition-all duration-700 ease-out ${isOverBudget ? 'bg-rose-500' : 'bg-indigo-500'}`}
-                style={{ width: `${budgetProgress}%` }}
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Nessun budget</span>
-            <button 
-              onClick={() => { setBudgetValue(''); setIsEditingBudget(true); }}
-              className="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 cursor-pointer transition"
-            >
-              <Edit2 className="w-3 h-3" /> Imposta
-            </button>
-          </div>
-        )}
-      </div>
+    <section className="bg-[#1A1D24] border border-[#282B34] rounded-xl px-4 py-3.5 mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        {/* Inline Budget & Monthly Spending Figures */}
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5 text-[13px] text-[#9CA3AF]">
+          <div className="flex items-baseline gap-1.5">
+            <span>Speso {summary.month}:</span>
+            <strong className="text-[#F3F4F6] font-mono font-semibold">
+              {fmtEur(summary.monthlySpent)}
+            </strong>
 
-      {/* Spesa Netta Annuale */}
-      <div className="glass-surface rounded-2xl p-4.5 relative overflow-hidden group hover:border-white/15 transition-all shadow-xs">
-        <div className="flex items-center justify-between text-slate-400 mb-2">
-          <span className="text-[11px] font-medium tracking-wide text-slate-400">Spesa Netta {summary.year}</span>
-          <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
-            <TrendingUp className="w-3.5 h-3.5" />
+            {!isEditingBudget ? (
+              hasBudget ? (
+                <button
+                  onClick={() => {
+                    setBudgetValue(summary.budget.toString());
+                    setIsEditingBudget(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs text-[#9CA3AF] hover:text-[#F3F4F6] cursor-pointer ml-0.5"
+                  title="Modifica budget mensile"
+                >
+                  <span>su budget</span>
+                  <span className="font-mono text-[#D1D5DB]">{fmtEur(summary.budget)}</span>
+                  <span className={`font-mono font-semibold ${isOverBudget ? 'text-[#EF4444]' : 'text-[#F59E0B]'}`}>
+                    ({budgetProgress}%)
+                  </span>
+                  <Edit2 className="w-3 h-3 ml-0.5" strokeWidth={1.75} />
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    setBudgetValue('');
+                    setIsEditingBudget(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs text-[#F59E0B] hover:text-[#FBBF24] font-medium cursor-pointer ml-1"
+                >
+                  <Edit2 className="w-3 h-3" strokeWidth={1.75} />
+                  <span>Imposta budget</span>
+                </button>
+              )
+            ) : (
+              <form onSubmit={handleSaveBudget} className="inline-flex items-center gap-1.5 ml-1">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="140.00"
+                  value={budgetValue}
+                  onChange={(e) => setBudgetValue(e.target.value)}
+                  className="w-24 bg-[#13151A] border border-[#F59E0B] rounded-md px-2 py-0.5 text-xs font-mono text-[#F3F4F6] focus:outline-hidden"
+                  autoFocus
+                />
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="p-1 rounded-md bg-[#16A34A] hover:bg-[#15803D] text-white cursor-pointer disabled:opacity-50"
+                  title="Salva budget"
+                >
+                  <Check className="w-3 h-3" strokeWidth={2} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingBudget(false)}
+                  className="p-1 rounded-md bg-[#22262F] hover:bg-[#2B303B] text-[#9CA3AF] hover:text-white cursor-pointer"
+                  title="Annulla"
+                >
+                  <X className="w-3 h-3" strokeWidth={2} />
+                </button>
+              </form>
+            )}
           </div>
-        </div>
-        <div className="text-2xl font-bold text-white tracking-tight font-mono">
-          {summary.annualNet.toFixed(2)} <span className="text-sm font-sans font-normal text-slate-400">€</span>
-        </div>
-        <div className="mt-2 text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
-          <span>Lordo: <strong className="text-slate-300 font-mono font-medium">{summary.annualSpent.toFixed(2)} €</strong></span>
-          {summary.annualSales > 0 && (
-            <span className="text-emerald-400 font-medium">
-              (-{summary.annualSales.toFixed(2)} € vendite)
+
+          <span className="hidden sm:inline text-[#2F333E]">|</span>
+
+          <div className="flex items-baseline gap-1.5">
+            <span>Albi:</span>
+            <strong className="text-[#F3F4F6] font-mono font-semibold">{summary.monthlyCount}</strong>
+            <span className="text-xs text-[#6B7280] font-mono">
+              ({summary.monthlyReadCount} letti)
             </span>
+          </div>
+
+          <span className="hidden sm:inline text-[#2F333E]">|</span>
+
+          <div className="flex items-baseline gap-1.5">
+            <span>Anno {summary.year}:</span>
+            <strong className="text-[#F3F4F6] font-mono font-semibold">{fmtEur(summary.annualSpent)}</strong>
+            <span className="text-xs text-[#6B7280] font-mono">({summary.annualCount} albi)</span>
+          </div>
+
+          {(summary.monthlySales > 0 || summary.annualSales > 0) && (
+            <>
+              <span className="hidden sm:inline text-[#2F333E]">|</span>
+              <div className="flex items-baseline gap-1.5">
+                <span>Vendite {summary.monthlySales > 0 ? summary.month : summary.year}:</span>
+                <strong className="text-[#4ADE80] font-mono font-semibold">
+                  +{fmtEur(summary.monthlySales > 0 ? summary.monthlySales : summary.annualSales)}
+                </strong>
+              </div>
+            </>
           )}
         </div>
-      </div>
 
-      {/* Acquisti Mese */}
-      <div className="glass-surface rounded-2xl p-4.5 relative overflow-hidden group hover:border-white/15 transition-all shadow-xs">
-        <div className="flex items-center justify-between text-slate-400 mb-2">
-          <span className="text-[11px] font-medium tracking-wide text-slate-400">Acquisti nel Mese</span>
-          <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center">
-            <BookOpen className="w-3.5 h-3.5" />
-          </div>
-        </div>
-        <div className="text-2xl font-bold text-white tracking-tight">
-          {summary.monthlyCount} <span className="text-sm font-normal text-slate-400">volumi</span>
-        </div>
-        <div className="mt-2 text-[11px] text-slate-400">
-          Totale anno {summary.year}: <span className="text-slate-200 font-medium">{summary.annualCount} volumi</span>
+        {/* Net Balance Highlight */}
+        <div className="flex items-baseline gap-2 text-[13px] shrink-0">
+          <span className="text-[#9CA3AF]">Netto {summary.month}:</span>
+          <strong className="text-sm font-mono font-semibold text-[#4ADE80]">
+            {fmtEur(summary.monthlyNet)}
+          </strong>
         </div>
       </div>
 
-      {/* Stato Lettura */}
-      <div className="glass-surface rounded-2xl p-4.5 relative overflow-hidden group hover:border-white/15 transition-all shadow-xs">
-        <div className="flex items-center justify-between text-slate-400 mb-2">
-          <span className="text-[11px] font-medium tracking-wide text-slate-400">Progresso Lettura</span>
-          <div className="w-7 h-7 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-          </div>
+      {/* Horizontal Progress Track */}
+      <div className="mt-2.5 flex items-center gap-3">
+        <div className="flex-1 h-1.5 rounded-full bg-[#111216] border border-[#252831] overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ease-out ${
+              hasBudget
+                ? isOverBudget
+                  ? 'bg-[#EF4444]'
+                  : 'bg-[#F59E0B]'
+                : 'bg-[#22C55E]'
+            }`}
+            style={{ width: `${budgetProgress}%` }}
+          />
         </div>
-        <div className="text-2xl font-bold text-white tracking-tight">
-          {summary.monthlyReadCount} <span className="text-sm font-normal text-slate-400">/ {summary.monthlyCount} letti</span>
-        </div>
-        <div className="mt-2 text-[11px] text-slate-400">
-          {summary.monthlyCount > 0 
-            ? `${Math.round((summary.monthlyReadCount / summary.monthlyCount) * 100)}% letti di questo mese`
-            : 'Nessun fumetto nel mese'}
-        </div>
+        <span className="text-[11px] font-mono text-[#6B7280] shrink-0">
+          {hasBudget
+            ? isOverBudget
+              ? `Oltre budget di ${fmtEur(summary.monthlySpent - summary.budget)}`
+              : `Residuo: ${fmtEur(Math.max(0, summary.budget - summary.monthlySpent))}`
+            : `${budgetProgress}% letti nel mese`}
+        </span>
       </div>
-
-      {/* Budget Edit Modal / Popover */}
-      {isEditingBudget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-5 max-w-sm w-full shadow-2xl">
-            <h3 className="text-base font-semibold text-white mb-2">
-              Imposta Budget per {summary.month} {summary.year}
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Definisci un tetto massimo di spesa per monitorare gli acquisti mensili.
-            </p>
-            <div className="relative mb-4">
-              <input 
-                type="number"
-                step="0.01"
-                placeholder="es. 150.00"
-                value={budgetValue}
-                onChange={e => setBudgetValue(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white pl-8 focus:outline-hidden focus:border-indigo-500"
-                autoFocus
-              />
-              <span className="absolute left-3 top-2.5 text-slate-400 text-sm">€</span>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button 
-                onClick={() => setIsEditingBudget(false)}
-                className="px-3 py-1.5 text-xs text-slate-400 hover:text-white rounded-lg transition"
-              >
-                Annulla
-              </button>
-              <button 
-                onClick={handleSaveBudget}
-                className="px-4 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition"
-              >
-                Salva Budget
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+    </section>
   );
 };

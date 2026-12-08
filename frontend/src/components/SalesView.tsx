@@ -2,22 +2,16 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { SaleRefund, Comic, PurchasedComic, ComicStatus } from '../types';
 import { api } from '../api';
 import { getComicCoverUrl, handleCoverError } from '../utils/coverHelper';
-import { 
-  DollarSign, 
-  Plus, 
-  Trash2, 
-  Edit2, 
-  Search, 
-  TrendingUp, 
-  ShoppingBag, 
-  Calendar, 
-  X, 
-  Check, 
-  Tag, 
-  BookOpen, 
+import {
+  DollarSign,
+  Plus,
+  Trash2,
+  Edit2,
+  Search,
+  Calendar,
+  X,
+  BookOpen,
   ExternalLink,
-  ChevronDown,
-  Sparkles,
   ArrowUpRight,
   Filter,
   RefreshCw
@@ -28,6 +22,8 @@ interface SalesViewProps {
   currentMonth: string;
   onStatusChange?: (id: number, status: ComicStatus) => void;
   onComicsRefresh?: () => void;
+  preselectedComic?: Comic | null;
+  onClearPreselectedComic?: () => void;
 }
 
 const MONTHS = [
@@ -47,34 +43,41 @@ const CHANNELS = [
   'Altro'
 ];
 
-export const SalesView: React.FC<SalesViewProps> = ({ 
-  currentYear, 
+function inferCategory(comic: { publisher_name?: string; title?: string }): 'DC' | 'Marvel' | 'Manga' | 'Altro' {
+  const p = (comic.publisher_name || '').toLowerCase();
+  if (p.includes('dc')) return 'DC';
+  if (p.includes('marvel')) return 'Marvel';
+  if (p.includes('manga') || p.includes('star') || p.includes('j-pop') || /jujutsu|chainsaw|berserk|one piece|gachiakuta|shangri|inazuma|dragon ball|naruto|bleach|seiya|wistoria/i.test(comic.title || '')) {
+    return 'Manga';
+  }
+  return 'Altro';
+}
+
+export const SalesView: React.FC<SalesViewProps> = ({
+  currentYear,
   currentMonth,
   onStatusChange,
-  onComicsRefresh
+  onComicsRefresh,
+  preselectedComic,
+  onClearPreselectedComic
 }) => {
   const [sales, setSales] = useState<SaleRefund[]>([]);
   const [comicsCollection, setComicsCollection] = useState<PurchasedComic[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isLoadingCollection, setIsLoadingCollection] = useState(false);
-  
-  // Filters
+
   const [selectedYear, setSelectedYear] = useState<string>(currentYear);
   const [selectedMonth, setSelectedMonth] = useState<string>('Tutti i mesi');
   const [searchFilter, setSearchFilter] = useState('');
   const [channelFilter, setChannelFilter] = useState('Tutti');
 
-  // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSale, setEditingSale] = useState<SaleRefund | null>(null);
   const [saleType, setSaleType] = useState<'registered' | 'custom'>('registered');
-  
-  // Selection like ReadingsView
+
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Tutti');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  // Form State
   const [comicSearchQuery, setComicSearchQuery] = useState('');
   const [selectedComic, setSelectedComic] = useState<PurchasedComic | null>(null);
   const [customTitle, setCustomTitle] = useState('');
@@ -95,7 +98,49 @@ export const SalesView: React.FC<SalesViewProps> = ({
     loadComicsCollection();
   }, []);
 
-  // Close dropdown on outside click
+  // Pre-fill modal when user triggers "Registra vendita" from Inspector Drawer
+  useEffect(() => {
+    if (!preselectedComic) return;
+    const cat = inferCategory(preselectedComic);
+    const mapped: PurchasedComic = {
+      id: preselectedComic.id,
+      title: preselectedComic.title,
+      series: preselectedComic.series,
+      issue_number: preselectedComic.issue_number,
+      variant_info: preselectedComic.variant_info,
+      publisher_id: preselectedComic.publisher_id,
+      publisher_name: preselectedComic.publisher_name,
+      publisher_color: preselectedComic.publisher_color,
+      category: cat,
+      year: preselectedComic.year,
+      month: preselectedComic.month,
+      cover_url: preselectedComic.cover_url,
+      local_cover_path: preselectedComic.local_cover_path,
+      status: preselectedComic.status,
+      channel: preselectedComic.channel,
+      purchase_price: preselectedComic.purchase_price || 0,
+      isbn: preselectedComic.isbn,
+      ean: preselectedComic.ean
+    };
+
+    setEditingSale(null);
+    setSaleType('registered');
+    setSelectedCategory(cat);
+    setSelectedComic(mapped);
+    setComicSearchQuery(mapped.title);
+    setCustomTitle('');
+    setSalePrice(mapped.purchase_price > 0 ? mapped.purchase_price.toFixed(2) : '');
+    setSaleChannel('Vinted');
+    setSaleYear(currentYear);
+    setSaleMonth(currentMonth);
+    setSaleDate(new Date().toISOString().split('T')[0]);
+    setSaleNotes('');
+    setMarkAsSold(true);
+    setIsDropdownOpen(false);
+    setIsModalOpen(true);
+    onClearPreselectedComic?.();
+  }, [preselectedComic]);
+
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
@@ -120,60 +165,41 @@ export const SalesView: React.FC<SalesViewProps> = ({
   };
 
   const loadComicsCollection = async () => {
-    setIsLoadingCollection(true);
     try {
-      // 1. Prova getPurchasedComics (filtra totali ordine e arricchisce categorie come nel Diario delle Letture)
       let all = await api.getPurchasedComics().catch(() => []);
-      
-      // 2. Se vuoto o errore, fallback a getComics completo
       if (!all || all.length === 0) {
         const fallback = await api.getComics({}).catch(() => []);
         if (fallback && fallback.length > 0) {
-          all = fallback.map(c => {
-            const p = (c.publisher_name || '').toLowerCase();
-            let cat: 'Marvel' | 'DC' | 'Manga' | 'Altro' = 'Altro';
-            if (p.includes('dc')) cat = 'DC';
-            else if (p.includes('marvel')) cat = 'Marvel';
-            else if (p.includes('manga') || p.includes('star') || p.includes('j-pop') || /jujutsu|chainsaw|berserk|one piece|gachiakuta|shangri|inazuma|dragon ball|naruto|bleach|seiya|wistoria/i.test(c.title)) cat = 'Manga';
-            return {
-              ...c,
-              category: cat
-            };
-          });
+          all = fallback.map(c => ({
+            ...c,
+            category: inferCategory(c)
+          }));
         }
       }
       setComicsCollection(all || []);
     } catch (e) {
       console.error('Errore caricamento collezione:', e);
-    } finally {
-      setIsLoadingCollection(false);
     }
   };
 
-  // Helper for category badge styling (same as ReadingsView)
   const getCategoryBadgeClass = (category?: string) => {
     switch (category) {
       case 'DC':
-        return 'bg-sky-950/70 text-sky-300 border-sky-800/50';
+        return 'bg-[#0284C7]/15 text-[#38BDF8] border-[#0284C7]/35';
       case 'Marvel':
-        return 'bg-rose-950/70 text-rose-300 border-rose-800/50';
+        return 'bg-[#E11D48]/15 text-[#FB7185] border-[#E11D48]/35';
       case 'Manga':
-        return 'bg-purple-950/70 text-purple-300 border-purple-800/50';
+        return 'bg-[#7C3AED]/15 text-[#C084FC] border-[#7C3AED]/35';
       default:
-        return 'bg-emerald-950/70 text-emerald-300 border-emerald-800/50';
+        return 'bg-[#16A34A]/15 text-[#4ADE80] border-[#16A34A]/35';
     }
   };
 
-  // Filtered Comics like ReadingsView: category filter + letter-by-letter multi-token search
   const filteredComics = useMemo<PurchasedComic[]>(() => {
     let list: PurchasedComic[] = comicsCollection;
-
-    // Filter by selected category (Marvel, DC, Manga, Altro)
     if (selectedCategory !== 'Tutti') {
       list = list.filter(c => c.category === selectedCategory);
     }
-
-    // Filter letter by letter: exclude titles that don't match the query
     const q = comicSearchQuery.trim().toLowerCase();
     if (q) {
       const tokens = q.split(/\s+/).filter(Boolean);
@@ -182,11 +208,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
         return tokens.every(token => fullString.includes(token));
       });
     }
-
     return list;
   }, [comicsCollection, selectedCategory, comicSearchQuery]);
 
-  // Open Modal for New Sale
   const handleOpenAddModal = () => {
     setEditingSale(null);
     setSaleType('registered');
@@ -206,7 +230,6 @@ export const SalesView: React.FC<SalesViewProps> = ({
     loadComicsCollection();
   };
 
-  // Open Modal to Edit Existing Sale
   const handleOpenEditModal = (sale: SaleRefund) => {
     setEditingSale(sale);
     setSelectedCategory('Tutti');
@@ -241,7 +264,6 @@ export const SalesView: React.FC<SalesViewProps> = ({
       setSelectedCategory(comic.category);
     }
     setIsDropdownOpen(false);
-    // Suggest sale price based on purchase price if not filled
     if (!salePrice) {
       const suggested = comic.purchase_price || 0;
       if (suggested > 0) setSalePrice(suggested.toFixed(2));
@@ -316,25 +338,22 @@ export const SalesView: React.FC<SalesViewProps> = ({
     }
   };
 
-  // Filtered Sales List
   const filteredSales = useMemo(() => {
     return sales.filter(s => {
-      const matchesSearch = !searchFilter.trim() || 
+      const matchesSearch = !searchFilter.trim() ||
         s.title.toLowerCase().includes(searchFilter.toLowerCase()) ||
         (s.channel && s.channel.toLowerCase().includes(searchFilter.toLowerCase())) ||
         (s.notes && s.notes.toLowerCase().includes(searchFilter.toLowerCase()));
-      
+
       const matchesChannel = channelFilter === 'Tutti' || s.channel === channelFilter;
       return matchesSearch && matchesChannel;
     });
   }, [sales, searchFilter, channelFilter]);
 
-  // Statistics & KPI
   const stats = useMemo(() => {
     const totalRevenue = filteredSales.reduce((acc, s) => acc + s.price, 0);
     const count = filteredSales.length;
-    
-    // Profit Calculation for items with purchase_price
+
     let totalProfit = 0;
     let itemsWithPurchasePrice = 0;
     filteredSales.forEach(s => {
@@ -344,7 +363,6 @@ export const SalesView: React.FC<SalesViewProps> = ({
       }
     });
 
-    // Top Channel
     const channelCounts: Record<string, number> = {};
     filteredSales.forEach(s => {
       const ch = s.channel || 'Altro';
@@ -359,135 +377,97 @@ export const SalesView: React.FC<SalesViewProps> = ({
       }
     });
 
-    return {
-      totalRevenue,
-      count,
-      totalProfit,
-      itemsWithPurchasePrice,
-      topChannel
-    };
+    return { totalRevenue, count, totalProfit, itemsWithPurchasePrice, topChannel };
   }, [filteredSales]);
 
   const getChannelBadgeColor = (ch: string) => {
     switch (ch) {
       case 'Vinted':
-        return 'bg-teal-500/10 text-teal-300 border-teal-500/30';
+        return 'bg-[#16A34A]/15 text-[#4ADE80] border-[#16A34A]/35';
       case 'eBay':
-        return 'bg-blue-500/10 text-blue-300 border-blue-500/30';
+        return 'bg-[#0284C7]/15 text-[#38BDF8] border-[#0284C7]/35';
       case 'Wallapop':
-        return 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30';
+        return 'bg-[#16A34A]/15 text-[#4ADE80] border-[#16A34A]/35';
       case 'Subito.it':
-        return 'bg-amber-500/10 text-amber-300 border-amber-500/30';
+        return 'bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35';
       case 'Fumetteria / Scambio':
-        return 'bg-purple-500/10 text-purple-300 border-purple-500/30';
+        return 'bg-[#7C3AED]/15 text-[#C084FC] border-[#7C3AED]/35';
       default:
-        return 'bg-slate-500/10 text-slate-300 border-slate-500/30';
+        return 'bg-[#22262F] text-[#D1D5DB] border-[#323642]';
     }
   };
 
   return (
-    <div className="space-y-6 pb-16">
-      {/* 1. Header & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 glass-surface p-5 sm:p-6 rounded-2xl shadow-xs">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-              <DollarSign className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-base sm:text-lg font-bold text-white tracking-tight flex items-center gap-2">
-                Registro Vendite & Rimborsi
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/8 text-emerald-300 border border-white/10 font-mono">
-                  {filteredSales.length} {filteredSales.length === 1 ? 'vendita' : 'vendite'}
-                </span>
-              </h1>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Traccia i fumetti venduti su Vinted, eBay o privati con calcolo automatico del profitto
-              </p>
-            </div>
+    <div className="space-y-5 pb-16">
+      {/* Header Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#1A1D24] border border-[#282B34] p-4 sm:p-5 rounded-xl">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-[#16A34A]/15 border border-[#16A34A]/35 text-[#4ADE80] flex items-center justify-center shrink-0">
+            <DollarSign className="w-4.5 h-4.5" strokeWidth={1.75} />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[#F3F4F6] flex items-center gap-2">
+              <span>Registro Vendite &amp; Rimborsi</span>
+              <span className="text-xs font-mono font-medium px-2 py-0.5 rounded bg-[#111216] text-[#4ADE80] border border-[#252831]">
+                {filteredSales.length} {filteredSales.length === 1 ? 'vendita' : 'vendite'}
+              </span>
+            </h2>
+            <p className="text-xs text-[#9CA3AF] mt-0.5">
+              Traccia i fumetti ceduti su Vinted, eBay o privati con calcolo automatico del margine
+            </p>
           </div>
         </div>
 
         <button
           onClick={handleOpenAddModal}
-          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-600/25 active:scale-98 cursor-pointer shrink-0"
+          className="px-4 py-2 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
         >
-          <Plus className="w-4 h-4" />
-          Registra Nuova Vendita
+          <Plus className="w-4 h-4" strokeWidth={2} />
+          <span>Registra Nuova Vendita</span>
         </button>
       </div>
 
-      {/* 2. KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
-        <div className="glass-surface p-4.5 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-400 text-[11px] mb-1.5 font-medium">
-            <span>Totale Incassato</span>
-            <div className="w-6 h-6 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-              <DollarSign className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-emerald-400 font-mono tracking-tight">
-            +{stats.totalRevenue.toFixed(2)} <span className="text-sm font-sans font-normal text-slate-400">€</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            Ricavo lordo transazioni
+      {/* Single Divided Financial Ticker Strip */}
+      <div className="bg-[#1A1D24] border border-[#282B34] rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#282B34]">
+        <div className="px-4 py-3.5">
+          <div className="text-xs text-[#9CA3AF] font-medium">Totale incassato</div>
+          <div className="text-lg font-bold text-[#4ADE80] font-mono mt-0.5">
+            +€ {stats.totalRevenue.toFixed(2).replace('.', ',')}
           </div>
         </div>
 
-        <div className="glass-surface p-4.5 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-400 text-[11px] mb-1.5 font-medium">
-            <span>Fumetti Venduti</span>
-            <div className="w-6 h-6 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center">
-              <ShoppingBag className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="text-2xl font-bold text-white font-mono tracking-tight">
-            {stats.count} <span className="text-sm font-sans font-normal text-slate-400">volumi</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            Transazioni completate
+        <div className="px-4 py-3.5">
+          <div className="text-xs text-[#9CA3AF] font-medium">Fumetti venduti</div>
+          <div className="text-lg font-bold text-[#F3F4F6] font-mono mt-0.5">
+            {stats.count} <span className="text-xs font-sans font-normal text-[#9CA3AF]">volumi</span>
           </div>
         </div>
 
-        <div className="glass-surface p-4.5 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-400 text-[11px] mb-1.5 font-medium">
-            <span>Margine Netto</span>
-            <div className="w-6 h-6 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center">
-              <TrendingUp className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className={`text-2xl font-bold font-mono tracking-tight ${stats.totalProfit >= 0 ? 'text-indigo-300' : 'text-rose-400'}`}>
-            {stats.totalProfit >= 0 ? '+' : ''}{stats.totalProfit.toFixed(2)} <span className="text-sm font-sans font-normal text-slate-400">€</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            Calcolato su {stats.itemsWithPurchasePrice} volumi
+        <div className="px-4 py-3.5">
+          <div className="text-xs text-[#9CA3AF] font-medium">Margine netto</div>
+          <div className={`text-lg font-bold font-mono mt-0.5 ${stats.totalProfit >= 0 ? 'text-[#F59E0B]' : 'text-[#EF4444]'}`}>
+            {stats.totalProfit >= 0 ? '+' : ''}€ {stats.totalProfit.toFixed(2).replace('.', ',')}
+            <span className="text-[11px] font-sans font-normal text-[#9CA3AF] ml-1.5">
+              (su {stats.itemsWithPurchasePrice})
+            </span>
           </div>
         </div>
 
-        <div className="glass-surface p-4.5 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-slate-400 text-[11px] mb-1.5 font-medium">
-            <span>Canale Principale</span>
-            <div className="w-6 h-6 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center">
-              <Tag className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="text-xl font-bold text-white tracking-tight truncate">
+        <div className="px-4 py-3.5">
+          <div className="text-xs text-[#9CA3AF] font-medium">Canale principale</div>
+          <div className="text-base font-bold text-[#F3F4F6] truncate mt-1">
             {stats.topChannel}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            Canale con più vendite
           </div>
         </div>
       </div>
 
-      {/* 3. Filters Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 glass-surface p-3 sm:p-3.5 rounded-2xl shadow-xs">
+      {/* Filters Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#1A1D24] border border-[#282B34] p-3 rounded-xl">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Year Filter */}
           <select
             value={selectedYear}
             onChange={(e) => setSelectedYear(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-[#07080b] border border-white/10 text-xs font-semibold text-white focus:outline-none focus:border-indigo-500/80 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs font-semibold text-[#F3F4F6] focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
           >
             <option value="Tutti gli anni">Tutti gli anni</option>
             <option value="2026">2026</option>
@@ -495,22 +475,20 @@ export const SalesView: React.FC<SalesViewProps> = ({
             <option value="2024">2024</option>
           </select>
 
-          {/* Month Filter */}
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-[#07080b] border border-white/10 text-xs font-medium text-slate-200 focus:outline-none focus:border-indigo-500/80 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs font-medium text-[#D1D5DB] focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
           >
             {MONTHS.map(m => (
               <option key={m} value={m}>{m}</option>
             ))}
           </select>
 
-          {/* Channel Filter */}
           <select
             value={channelFilter}
             onChange={(e) => setChannelFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-[#07080b] border border-white/10 text-xs font-medium text-slate-200 focus:outline-none focus:border-indigo-500/80 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs font-medium text-[#D1D5DB] focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
           >
             <option value="Tutti">Tutti i canali</option>
             {CHANNELS.map(ch => (
@@ -519,51 +497,52 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </select>
         </div>
 
-        {/* Search Input */}
         <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
           <input
             type="text"
-            placeholder="Cerca per titolo, canale, note..."
+            placeholder="Cerca titolo, canale, note..."
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
-            className="w-full pl-8.5 pr-3 py-1.5 rounded-xl bg-[#07080b] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500/80 transition"
+            className="w-full pl-8.5 pr-7 py-1.5 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
           />
           {searchFilter && (
-            <button 
+            <button
               onClick={() => setSearchFilter('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-white"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           )}
         </div>
       </div>
 
-      {/* 4. Sales List / Table */}
+      {/* Sales List */}
       {isLoading ? (
-        <div className="text-center py-12 text-slate-400 text-sm">
-          Caricamento vendite in corso...
+        <div className="space-y-2.5">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-20 rounded-xl bg-[#1A1D24] border border-[#282B34] animate-pulse" />
+          ))}
         </div>
       ) : filteredSales.length === 0 ? (
-        <div className="text-center py-16 px-4 glass-surface rounded-2xl border border-dashed border-white/10">
-          <div className="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 text-slate-400 flex items-center justify-center mx-auto mb-3">
-            <DollarSign className="w-6 h-6" />
+        <div className="text-center py-14 px-4 bg-[#1A1D24] rounded-xl border border-dashed border-[#2F333E]">
+          <div className="w-11 h-11 rounded-xl bg-[#16181E] border border-[#282B34] text-[#6B7280] flex items-center justify-center mx-auto mb-3">
+            <DollarSign className="w-5 h-5" strokeWidth={1.75} />
           </div>
-          <h3 className="text-sm font-semibold text-white mb-1">Nessuna vendita registrata</h3>
-          <p className="text-[11px] text-slate-400 max-w-sm mx-auto mb-4">
-            Non ci sono vendite registrate per i filtri selezionati. Puoi aggiungere vendite di fumetti dalla tua libreria o fumetti esterni.
+          <h3 className="text-sm font-semibold text-[#F3F4F6] mb-1">Nessuna vendita registrata</h3>
+          <p className="text-xs text-[#9CA3AF] max-w-sm mx-auto mb-4">
+            Non ci sono vendite per i filtri selezionati. Puoi registrare vendite dalla tua libreria o articoli esterni.
           </p>
           <button
             onClick={handleOpenAddModal}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs inline-flex items-center gap-2 transition active:scale-98 shadow-sm"
+            className="px-4 py-2 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            Aggiungi la prima vendita
+            <Plus className="w-4 h-4" strokeWidth={2} />
+            <span>Aggiungi la prima vendita</span>
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5">
+        <div className="bg-[#1A1D24] border border-[#282B34] rounded-xl divide-y divide-[#252831]">
           {filteredSales.map((sale) => {
             const hasPurchase = sale.purchase_price !== undefined && sale.purchase_price !== null && sale.purchase_price > 0;
             const profit = hasPurchase ? (sale.price - (sale.purchase_price || 0)) : null;
@@ -571,11 +550,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
             return (
               <div
                 key={sale.id}
-                className="p-3.5 sm:p-4 rounded-2xl glass-surface hover:glass-surface-elevated border border-white/6 hover:border-white/12 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
+                className="p-3.5 sm:px-4 hover:bg-[#22262F]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  {/* Cover or Icon */}
-                  <div className="w-12 h-16 rounded-xl bg-[#07080b] border border-white/8 overflow-hidden shrink-0 flex items-center justify-center relative">
+                  <div className="w-11 h-16 rounded-md bg-[#111216] border border-[#2F333E] overflow-hidden shrink-0 flex items-center justify-center">
                     {sale.comic_id && (sale.cover_url || sale.local_cover_path) ? (
                       <img
                         src={getComicCoverUrl({ cover_url: sale.cover_url || undefined, local_cover_path: sale.local_cover_path || undefined }) || undefined}
@@ -588,49 +566,43 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         }}
                       />
                     ) : (
-                      <BookOpen className="w-5 h-5 text-slate-600" />
-                    )}
-                    {sale.comic_id && (
-                      <span className="absolute bottom-0 right-0 p-0.5 rounded-tl bg-indigo-600/90 text-white text-[8px]" title="Dalla collezione Comics Count">
-                        <Sparkles className="w-2.5 h-2.5" />
-                      </span>
+                      <BookOpen className="w-4.5 h-4.5 text-[#6B7280]" strokeWidth={1.5} />
                     )}
                   </div>
 
-                  {/* Title & Info */}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-bold text-white truncate max-w-md">
+                      <h4 className="text-sm font-semibold text-[#F3F4F6] truncate max-w-md">
                         {sale.title}
                       </h4>
                       {sale.comic_id ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
-                          Collezione CC
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30">
+                          Collezione
                         </span>
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400">
-                          Fumetto Esterno
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#22262F] text-[#9CA3AF] border border-[#323642]">
+                          Esterno
                         </span>
                       )}
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getChannelBadgeColor(sale.channel)}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getChannelBadgeColor(sale.channel)}`}>
                         {sale.channel || 'Vinted'}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs text-slate-400 mt-1 flex-wrap">
-                      <span className="flex items-center gap-1">
-                        <Calendar className="w-3 h-3 text-slate-500" />
+                    <div className="flex items-center gap-3 text-xs text-[#9CA3AF] mt-1 flex-wrap">
+                      <span className="flex items-center gap-1 font-mono text-[11px]">
+                        <Calendar className="w-3 h-3 text-[#6B7280]" strokeWidth={1.75} />
                         {sale.date ? new Date(sale.date).toLocaleDateString('it-IT') : `${sale.month || ''} ${sale.year}`}
                       </span>
 
                       {hasPurchase && (
-                        <span className="text-[11px] text-slate-500">
-                          Pagato in origine: <strong className="text-slate-300">{sale.purchase_price?.toFixed(2)} €</strong>
+                        <span className="text-[11px] text-[#9CA3AF]">
+                          Pagato: <strong className="text-[#D1D5DB] font-mono">€ {sale.purchase_price?.toFixed(2).replace('.', ',')}</strong>
                         </span>
                       )}
 
                       {sale.notes && (
-                        <span className="text-[11px] text-slate-400 italic truncate max-w-xs">
+                        <span className="text-[11px] text-[#6B7280] italic truncate max-w-xs">
                           "{sale.notes}"
                         </span>
                       )}
@@ -638,16 +610,15 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   </div>
                 </div>
 
-                {/* Price, Margin & Actions */}
-                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800/60">
+                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#252831]">
                   <div className="text-right">
-                    <div className="text-base sm:text-lg font-black text-emerald-400 font-mono">
-                      +{sale.price.toFixed(2)} €
+                    <div className="text-base font-bold text-[#4ADE80] font-mono">
+                      +€ {sale.price.toFixed(2).replace('.', ',')}
                     </div>
                     {profit !== null && (
-                      <div className={`text-[11px] font-mono flex items-center justify-end gap-0.5 ${profit >= 0 ? 'text-indigo-400' : 'text-rose-400'}`}>
-                        <ArrowUpRight className="w-3 h-3" />
-                        <span>{profit >= 0 ? '+' : ''}{profit.toFixed(2)} € netto</span>
+                      <div className={`text-[11px] font-mono flex items-center justify-end gap-0.5 ${profit >= 0 ? 'text-[#F59E0B]' : 'text-[#EF4444]'}`}>
+                        <ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />
+                        <span>{profit >= 0 ? '+' : ''}€ {profit.toFixed(2).replace('.', ',')} netto</span>
                       </div>
                     )}
                   </div>
@@ -655,17 +626,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleOpenEditModal(sale)}
-                      className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                      className="p-2 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-[#22262F] cursor-pointer"
                       title="Modifica vendita"
                     >
-                      <Edit2 className="w-3.5 h-3.5" />
+                      <Edit2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
                     <button
                       onClick={() => handleDelete(sale.id, sale.title)}
-                      className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                      className="p-2 rounded-lg text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#EF4444]/10 cursor-pointer"
                       title="Elimina vendita"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
                   </div>
                 </div>
@@ -675,52 +646,49 @@ export const SalesView: React.FC<SalesViewProps> = ({
         </div>
       )}
 
-      {/* 5. Modal: Add / Edit Sale */}
+      {/* Modal: Add / Edit Sale */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-          <div className="w-full max-w-lg glass-surface-elevated border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="w-full max-w-lg bg-[#16181E] border border-[#2F333E] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-4 border-b border-[#252831] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                  <DollarSign className="w-4 h-4" />
+                <div className="p-2 rounded-lg bg-[#16A34A]/15 border border-[#16A34A]/35 text-[#4ADE80]">
+                  <DollarSign className="w-4 h-4" strokeWidth={1.75} />
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
+                  <h3 className="text-base font-bold text-[#F3F4F6]">
                     {editingSale ? 'Modifica Vendita' : 'Registra Nuova Vendita'}
                   </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Registra l'incasso e le informazioni sul fumetto venduto
+                  <p className="text-xs text-[#9CA3AF]">
+                    Registra l'incasso e collega l'eventuale albo della collezione
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-all cursor-pointer active:scale-90"
+                className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-[#22262F] cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" strokeWidth={1.75} />
               </button>
             </div>
 
-            {/* Modal Form */}
             <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Type Switcher (only for new sales) */}
               {!editingSale && (
-                <div className="grid grid-cols-2 gap-2 p-1 bg-black/40 rounded-xl border border-white/8 text-xs">
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#111216] rounded-lg border border-[#252831] text-xs">
                   <button
                     type="button"
                     onClick={() => {
                       setSaleType('registered');
                       setSelectedComic(null);
                     }}
-                    className={`py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-98 ${
-                      saleType === 'registered' 
-                        ? 'bg-indigo-600/90 text-white shadow-xs border border-indigo-400/30' 
-                        : 'text-slate-400 hover:text-white'
+                    className={`py-2 px-3 rounded-md font-semibold flex items-center justify-center gap-2 cursor-pointer ${
+                      saleType === 'registered'
+                        ? 'bg-[#22262F] text-[#F3F4F6] border border-[#323642]'
+                        : 'text-[#9CA3AF] hover:text-white'
                     }`}
                   >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    Dalla mia Collezione
+                    <BookOpen className="w-3.5 h-3.5 text-[#F59E0B]" strokeWidth={1.75} />
+                    <span>Dalla mia Collezione</span>
                   </button>
 
                   <button
@@ -729,25 +697,24 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       setSaleType('custom');
                       setSelectedComic(null);
                     }}
-                    className={`py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-98 ${
-                      saleType === 'custom' 
-                        ? 'bg-indigo-600/90 text-white shadow-xs border border-indigo-400/30' 
-                        : 'text-slate-400 hover:text-white'
+                    className={`py-2 px-3 rounded-md font-semibold flex items-center justify-center gap-2 cursor-pointer ${
+                      saleType === 'custom'
+                        ? 'bg-[#22262F] text-[#F3F4F6] border border-[#323642]'
+                        : 'text-[#9CA3AF] hover:text-white'
                     }`}
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Fumetto Non Registrato
+                    <ExternalLink className="w-3.5 h-3.5 text-[#9CA3AF]" strokeWidth={1.75} />
+                    <span>Fumetto Non Registrato</span>
                   </button>
                 </div>
               )}
 
-              {/* Option A: Search from Comics Count collection (Same UX as ReadingsView) */}
               {saleType === 'registered' ? (
                 <div className="space-y-3">
                   {selectedComic ? (
-                    <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/50 flex items-center justify-between gap-3 shadow-lg">
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-11 h-15 shrink-0 bg-slate-900 rounded-lg border border-indigo-500/40 overflow-hidden shadow">
+                    <div className="p-3.5 rounded-xl bg-[#1A1D24] border border-[#F59E0B]/50 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-15 shrink-0 bg-[#111216] rounded-md border border-[#2F333E] overflow-hidden">
                           {selectedComic.cover_url || selectedComic.local_cover_path ? (
                             <img
                               src={getComicCoverUrl(selectedComic) || undefined}
@@ -760,29 +727,22 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               }}
                             />
                           ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-600">
-                              <BookOpen className="w-5 h-5" />
+                            <div className="w-full h-full flex items-center justify-center text-[#6B7280]">
+                              <BookOpen className="w-5 h-5" strokeWidth={1.5} />
                             </div>
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wide">Fumetto selezionato</span>
-                            <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${getCategoryBadgeClass(selectedComic.category)}`}>
-                              {selectedComic.category}
-                            </span>
-                          </div>
-                          <h5 className="text-sm font-bold text-white truncate mt-0.5" title={selectedComic.title}>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${getCategoryBadgeClass(selectedComic.category)}`}>
+                            {selectedComic.category}
+                          </span>
+                          <h5 className="text-sm font-bold text-[#F3F4F6] truncate mt-1" title={selectedComic.title}>
                             {selectedComic.title} {selectedComic.issue_number ? `#${selectedComic.issue_number}` : ''}
                           </h5>
-                          <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400 flex-wrap">
-                            <span>{selectedComic.publisher_name || selectedComic.category}</span>
-                            <span>•</span>
+                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#9CA3AF] flex-wrap">
                             <span>{selectedComic.month} {selectedComic.year}</span>
                             <span>•</span>
-                            <span>Pagato: <strong className="text-emerald-400 font-mono font-semibold">{selectedComic.purchase_price?.toFixed(2)} €</strong></span>
-                            <span>•</span>
-                            <span className="text-indigo-300 font-medium">Stato: {selectedComic.status}</span>
+                            <span>Pagato: <strong className="text-[#4ADE80] font-mono">€ {selectedComic.purchase_price?.toFixed(2)}</strong></span>
                           </div>
                         </div>
                       </div>
@@ -794,19 +754,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           setComicSearchQuery('');
                           setIsDropdownOpen(false);
                         }}
-                        className="px-3 py-1.5 text-xs font-semibold text-indigo-300 hover:text-white bg-indigo-900/50 hover:bg-indigo-800/60 border border-indigo-500/40 rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-95"
+                        className="px-3 py-1.5 text-xs font-semibold text-[#F3F4F6] bg-[#22262F] hover:bg-[#2B303B] border border-[#323642] rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        Cambia fumetto
+                        <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Cambia</span>
                       </button>
                     </div>
                   ) : (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                        {/* Step 1: Category Dropdown Menu */}
                         <div className="md:col-span-5">
-                          <label className="block text-[11px] font-semibold text-slate-300 mb-1 flex items-center gap-1">
-                            <Filter className="w-3.5 h-3.5 text-indigo-400" /> 1. Scegli Categoria:
+                          <label className="block text-xs font-semibold text-[#D1D5DB] mb-1 flex items-center gap-1">
+                            <Filter className="w-3.5 h-3.5 text-[#F59E0B]" strokeWidth={1.75} /> 1. Categoria
                           </label>
                           <select
                             value={selectedCategory}
@@ -814,25 +773,20 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               setSelectedCategory(e.target.value as CategoryFilter);
                               setIsDropdownOpen(false);
                             }}
-                            className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-white text-xs font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer shadow-inner"
+                            className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg px-2.5 py-2 text-[#F3F4F6] text-xs font-medium focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
                           >
-                            <option value="Tutti">📁 Tutte le Categorie ({comicsCollection.length})</option>
-                            <option value="Marvel">🔴 Marvel Comics ({comicsCollection.filter(c => c.category === 'Marvel').length})</option>
-                            <option value="DC">🔵 DC Comics ({comicsCollection.filter(c => c.category === 'DC').length})</option>
-                            <option value="Manga">🟣 Manga ({comicsCollection.filter(c => c.category === 'Manga').length})</option>
-                            <option value="Altro">🟢 Altro ({comicsCollection.filter(c => c.category === 'Altro').length})</option>
+                            <option value="Tutti">Tutte ({comicsCollection.length})</option>
+                            <option value="Marvel">Marvel Comics ({comicsCollection.filter(c => c.category === 'Marvel').length})</option>
+                            <option value="DC">DC Comics ({comicsCollection.filter(c => c.category === 'DC').length})</option>
+                            <option value="Manga">Manga ({comicsCollection.filter(c => c.category === 'Manga').length})</option>
+                            <option value="Altro">Altro ({comicsCollection.filter(c => c.category === 'Altro').length})</option>
                           </select>
                         </div>
 
-                        {/* Step 2: Direct Comic Selector Dropdown */}
                         <div className="md:col-span-7">
-                          <label className="block text-[11px] font-semibold text-slate-300 mb-1 flex items-center justify-between">
-                            <span className="flex items-center gap-1">
-                              <BookOpen className="w-3.5 h-3.5 text-indigo-400" /> 2. Scegli Fumetto dalla Collezione:
-                            </span>
-                            <span className="text-[10px] text-indigo-300 font-mono">
-                              {filteredComics.length} disponibili
-                            </span>
+                          <label className="block text-xs font-semibold text-[#D1D5DB] mb-1 flex items-center justify-between">
+                            <span>2. Fumetto in Collezione</span>
+                            <span className="text-[11px] text-[#F59E0B] font-mono">{filteredComics.length}</span>
                           </label>
                           <select
                             value=""
@@ -840,9 +794,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               const found = comicsCollection.find(c => c.id === Number(e.target.value));
                               if (found) handleSelectComic(found);
                             }}
-                            className="w-full bg-slate-900 border border-indigo-500/50 rounded-xl px-3 py-2 text-white text-xs font-semibold focus:outline-hidden focus:border-indigo-400 cursor-pointer shadow-inner"
+                            className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-xs font-medium focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
                           >
-                            <option value="">-- Clicca qui e seleziona il fumetto ({filteredComics.length}) --</option>
+                            <option value="">-- Seleziona dalla lista ({filteredComics.length}) --</option>
                             {filteredComics.map(c => (
                               <option key={c.id} value={c.id}>
                                 {c.title} {c.issue_number ? '#' + c.issue_number : ''} ({c.publisher_name || c.category} • {c.month} {c.year} - {c.status})
@@ -852,15 +806,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Optional Search / Live Filter Field */}
                       <div className="relative" ref={searchContainerRef}>
-                        <label className="block text-[11px] font-semibold text-slate-400 mb-1 flex items-center justify-between">
-                          <span className="flex items-center gap-1">
-                            <Search className="w-3.5 h-3.5 text-slate-400" /> Oppure filtra per titolo:
-                          </span>
+                        <label className="block text-xs font-medium text-[#9CA3AF] mb-1">
+                          Oppure filtra per titolo:
                         </label>
                         <div className="relative">
-                          <input 
+                          <input
                             type="text"
                             placeholder="Cerca per titolo (es. Batman, Berserk, Spider-Man)..."
                             value={comicSearchQuery}
@@ -869,9 +820,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               setIsDropdownOpen(true);
                             }}
                             onFocus={() => setIsDropdownOpen(true)}
-                            className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-9 py-2 text-white text-xs focus:outline-hidden focus:border-indigo-500 shadow-inner"
+                            className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg pl-9 pr-8 py-2 text-[#F3F4F6] text-xs focus:outline-hidden focus:border-[#F59E0B]"
                           />
-                          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+                          <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-2" strokeWidth={1.75} />
 
                           {comicSearchQuery && (
                             <button
@@ -880,37 +831,35 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                 setComicSearchQuery('');
                                 setIsDropdownOpen(false);
                               }}
-                              className="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-300 p-0.5 rounded transition cursor-pointer"
-                              title="Cancella ricerca"
+                              className="absolute right-2.5 top-2 text-[#6B7280] hover:text-white cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                             </button>
                           )}
                         </div>
 
-                        {/* Search Dropdown with live results */}
                         {isDropdownOpen && comicSearchQuery.trim() && (
-                          <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
-                            <div className="bg-slate-950 px-3 py-1.5 border-b border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                              <span>{filteredComics.length} fumetti trovati per "{comicSearchQuery}"</span>
-                              <button 
+                          <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-[#1A1D24] border border-[#323642] rounded-xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
+                            <div className="bg-[#111216] px-3 py-1.5 border-b border-[#252831] text-[11px] text-[#9CA3AF] flex items-center justify-between">
+                              <span>{filteredComics.length} fumetti trovati</span>
+                              <button
                                 type="button"
                                 onClick={() => {
                                   setSaleType('custom');
                                   setCustomTitle(comicSearchQuery);
                                   setIsDropdownOpen(false);
                                 }}
-                                className="text-[10px] text-indigo-400 hover:underline cursor-pointer"
+                                className="text-[11px] text-[#F59E0B] hover:underline cursor-pointer"
                               >
                                 Usa come fumetto esterno
                               </button>
                             </div>
                             {filteredComics.length === 0 ? (
-                              <div className="p-3 text-center text-xs text-slate-400">
-                                Nessun fumetto trovato. Puoi cliccare su "Fumetto Non Registrato" in alto per vendere un fumetto esterno.
+                              <div className="p-3 text-center text-xs text-[#9CA3AF]">
+                                Nessun fumetto trovato. Usa "Fumetto Non Registrato" per articoli esterni.
                               </div>
                             ) : (
-                              <div className="divide-y divide-slate-800/70">
+                              <div className="divide-y divide-[#252831]">
                                 {filteredComics.slice(0, 20).map((comic: PurchasedComic) => {
                                   const cover = getComicCoverUrl(comic);
                                   return (
@@ -918,14 +867,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                       key={comic.id}
                                       onPointerDown={(e) => { e.preventDefault(); handleSelectComic(comic); }}
                                       onClick={() => handleSelectComic(comic)}
-                                      className="p-2.5 flex items-center gap-3 cursor-pointer transition hover:bg-indigo-950/40"
+                                      className="p-2.5 flex items-center gap-3 cursor-pointer hover:bg-[#22262F]"
                                     >
-                                      <div className="w-7 h-10 shrink-0 bg-slate-950 rounded border border-slate-800 overflow-hidden flex items-center justify-center">
+                                      <div className="w-7 h-10 shrink-0 bg-[#111216] rounded border border-[#2F333E] overflow-hidden flex items-center justify-center">
                                         {cover ? (
-                                          <img 
-                                            src={cover} 
-                                            alt={comic.title} 
-                                            className="w-full h-full object-cover" 
+                                          <img
+                                            src={cover}
+                                            alt={comic.title}
+                                            className="w-full h-full object-cover"
                                             onError={(e) => {
                                               handleCoverError(e, comic, () => {
                                                 (e.currentTarget as HTMLElement).style.display = 'none';
@@ -933,13 +882,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                             }}
                                           />
                                         ) : (
-                                          <BookOpen className="w-3.5 h-3.5 text-slate-600" />
+                                          <BookOpen className="w-3.5 h-3.5 text-[#6B7280]" strokeWidth={1.5} />
                                         )}
                                       </div>
                                       <div className="min-w-0 flex-1">
-                                        <div className="text-xs font-semibold text-white truncate">{comic.title} {comic.issue_number ? `#${comic.issue_number}` : ''}</div>
-                                        <div className="text-[10px] text-slate-400 mt-0.5">
-                                          {comic.publisher_name || comic.category} • {comic.month} {comic.year} • {comic.purchase_price > 0 ? `Pagato ${comic.purchase_price.toFixed(2)} €` : ''} • {comic.status}
+                                        <div className="text-xs font-semibold text-[#F3F4F6] truncate">{comic.title} {comic.issue_number ? `#${comic.issue_number}` : ''}</div>
+                                        <div className="text-[10px] text-[#9CA3AF] mt-0.5">
+                                          {comic.publisher_name || comic.category} • {comic.month} {comic.year} • {comic.status}
                                         </div>
                                       </div>
                                     </div>
@@ -953,23 +902,21 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     </div>
                   )}
 
-                  {/* Mark as Sold in collection checkbox */}
                   {selectedComic && (
-                    <label className="flex items-center gap-2 pt-1 text-xs text-slate-300 cursor-pointer">
+                    <label className="flex items-center gap-2 pt-1 text-xs text-[#D1D5DB] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={markAsSold}
                         onChange={(e) => setMarkAsSold(e.target.checked)}
-                        className="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                        className="rounded bg-[#13151A] border-[#2F333E] accent-[#16A34A] w-4 h-4"
                       />
-                      <span>Segna lo stato di questo fumetto come <strong>"Venduto"</strong> nella tua collezione</span>
+                      <span>Segna lo stato di questo fumetto come <strong>"Venduto"</strong> in archivio</span>
                     </label>
                   )}
                 </div>
               ) : (
-                /* Option B: Custom / External Comic */
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
+                  <label className="text-xs font-semibold text-[#D1D5DB]">
                     Titolo del Fumetto Venduto *
                   </label>
                   <input
@@ -978,22 +925,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     placeholder="Es. Berserk Deluxe 1, Spider-Man Variant, ecc."
                     value={customTitle}
                     onChange={(e) => setCustomTitle(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                   />
-                  <p className="text-[11px] text-slate-500">
-                    Fumetto esterno non presente nel catalogo Comics Count
-                  </p>
                 </div>
               )}
 
-              {/* Price & Channel */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
                     Prezzo di Vendita (€) *
                   </label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">€</span>
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7280] text-xs">€</span>
                     <input
                       type="number"
                       step="0.01"
@@ -1002,19 +945,19 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       placeholder="0.00"
                       value={salePrice}
                       onChange={(e) => setSalePrice(e.target.value)}
-                      className="w-full pl-7 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono font-bold text-emerald-400 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-7 pr-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs font-mono font-bold text-[#4ADE80] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
                     Canale di Vendita
                   </label>
                   <select
                     value={saleChannel}
                     onChange={(e) => setSaleChannel(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] focus:outline-hidden focus:border-[#F59E0B]"
                   >
                     {CHANNELS.map(ch => (
                       <option key={ch} value={ch}>{ch}</option>
@@ -1023,10 +966,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 </div>
               </div>
 
-              {/* Date & Period */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
                     Data Vendita
                   </label>
                   <input
@@ -1041,18 +983,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         if (mName) setSaleMonth(mName);
                       }
                     }}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] focus:outline-hidden focus:border-[#F59E0B]"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
                     Anno Contabile
                   </label>
                   <select
                     value={saleYear}
                     onChange={(e) => setSaleYear(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] focus:outline-hidden focus:border-[#F59E0B]"
                   >
                     <option value="2026">2026</option>
                     <option value="2025">2025</option>
@@ -1061,13 +1003,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
                     Mese Contabile
                   </label>
                   <select
                     value={saleMonth}
                     onChange={(e) => setSaleMonth(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] focus:outline-hidden focus:border-[#F59E0B]"
                   >
                     {MONTHS.filter(m => m !== 'Tutti i mesi').map(m => (
                       <option key={m} value={m}>{m}</option>
@@ -1076,33 +1018,31 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 </div>
               </div>
 
-              {/* Notes */}
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1">
+                <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
                   Note Opzionali
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Es. Spedizione inclusa, acquirente Mario, pacco consegnato..."
+                  placeholder="Es. Spedizione inclusa, acquirente, note sul pacco..."
                   value={saleNotes}
                   onChange={(e) => setSaleNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
+                  className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B] resize-none"
                 />
               </div>
 
-              {/* Submit Buttons */}
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-800">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#252831]">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-[#9CA3AF] hover:text-white hover:bg-[#22262F] cursor-pointer"
                 >
                   Annulla
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg shadow-emerald-600/20 disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? 'Salvataggio...' : editingSale ? 'Aggiorna Vendita' : 'Registra Vendita'}
                 </button>

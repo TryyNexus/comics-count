@@ -1,19 +1,18 @@
 import React, { useState } from 'react';
 import { api } from '../api';
 import { User } from '../types';
-import { 
-  Lock, 
-  User as UserIcon, 
-  LogIn, 
-  UserPlus, 
-  AlertCircle, 
-  Loader2, 
-  Sparkles, 
-  X, 
-  KeyRound, 
-  CheckCircle2, 
-  Mail, 
-  ArrowLeft 
+import {
+  Lock,
+  User as UserIcon,
+  LogIn,
+  UserPlus,
+  AlertCircle,
+  Loader2,
+  X,
+  KeyRound,
+  CheckCircle2,
+  Mail,
+  ArrowLeft
 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -29,12 +28,10 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
-  
-  // Password reset fields
+
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -87,11 +84,11 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
       setIsLoading(true);
       try {
         const res = await api.resetPassword(username.trim(), email.trim(), newPassword);
-        setSuccessMessage(res.message || 'Password reimpostata con successo!');
+        setSuccessMessage(res.message || 'Password reimpostata con successo.');
         setPassword(newPassword);
         setTimeout(() => {
           setMode('login');
-          setSuccessMessage('Password reimpostata! Ora puoi accedere.');
+          setSuccessMessage('Password reimpostata. Ora puoi accedere.');
         }, 1500);
       } catch (err: any) {
         setError(err.message || 'Errore durante il recupero password');
@@ -102,70 +99,61 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
   };
 
   return (
-    <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 overflow-y-auto"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto"
       onClick={(e) => {
-        if (e.target === e.currentTarget && onClose) {
-          onClose();
-        }
+        if (e.target === e.currentTarget && onClose) onClose();
       }}
     >
-      <div 
-        className="relative bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full shadow-2xl overflow-hidden p-6 sm:p-8 animate-in fade-in zoom-in-95 duration-200"
+      <div
+        className="relative bg-[#16181E] border border-[#2F333E] rounded-2xl max-w-md w-full shadow-2xl overflow-hidden p-6 sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button */}
         {onClose && (
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-4 right-4 z-20 p-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 active:scale-95 transition cursor-pointer"
-            title="Chiudi finestra"
+            className="absolute top-4 right-4 p-2 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-[#22262F] cursor-pointer"
             aria-label="Chiudi finestra"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         )}
 
-        {/* App Logo & Header */}
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-indigo-500/20 border border-slate-800 mb-3 bg-slate-950">
+          <div className="w-14 h-14 rounded-xl overflow-hidden border border-[#2F333E] mb-3 bg-[#111216]">
             <img src="/logo.png" alt="Comics Count" className="w-full h-full object-cover" />
           </div>
-          <h2 className="text-xl font-black text-white tracking-tight flex items-center gap-1.5">
-            Comics Count <span className="text-indigo-400 font-mono text-xs font-semibold px-1.5 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/20">2.0</span>
-          </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            {mode === 'register' && 'Crea il tuo profilo personale per tracciare la tua collezione privata'}
-            {mode === 'login' && 'Accedi per visualizzare e gestire la tua collezione di fumetti'}
-            {mode === 'forgot_password' && 'Recupera l\'accesso verificando il tuo username e la tua email'}
+          <h2 className="text-lg font-bold text-[#F3F4F6]">Comics Count</h2>
+          <p className="text-xs text-[#9CA3AF] mt-1">
+            {mode === 'register' && 'Crea il tuo profilo personale per tracciare la collezione'}
+            {mode === 'login' && 'Accedi per gestire acquisti, vendite e letture'}
+            {mode === 'forgot_password' && 'Verifica username ed email per reimpostare la password'}
           </p>
         </div>
 
-        {/* Feedback Messages */}
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          <div className="mb-4 p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#FCA5A5] text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-[#EF4444] shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {successMessage && (
-          <div className="mb-4 p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="mb-4 p-3 rounded-lg bg-[#16A34A]/15 border border-[#16A34A]/35 text-[#4ADE80] text-xs flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{successMessage}</span>
           </div>
         )}
 
-        {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+            <label className="block text-xs font-semibold text-[#D1D5DB] mb-1.5">
               Username {mode === 'login' && 'o Email'}
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                <UserIcon className="w-4 h-4" />
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#6B7280]">
+                <UserIcon className="w-4 h-4" strokeWidth={1.75} />
               </div>
               <input
                 type="text"
@@ -175,7 +163,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                 autoCapitalize="none"
                 autoCorrect="off"
                 required
-                className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                className="w-full pl-9 pr-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
               />
             </div>
           </div>
@@ -183,7 +171,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
           {mode === 'register' && (
             <>
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1.5">
                   Nome Visualizzato (opzionale)
                 </label>
                 <input
@@ -191,17 +179,17 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                   value={displayName}
                   onChange={e => setDisplayName(e.target.value)}
                   placeholder="Il tuo nome o nickname"
-                  className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                  className="w-full px-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Email (consigliata per il recupero password)
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1.5">
+                  Email (opzionale)
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <Mail className="w-4 h-4" />
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#6B7280]">
+                    <Mail className="w-4 h-4" strokeWidth={1.75} />
                   </div>
                   <input
                     type="email"
@@ -209,7 +197,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                     onChange={e => setEmail(e.target.value)}
                     placeholder="tua@email.com"
                     autoCapitalize="none"
-                    className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                    className="w-full pl-9 pr-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                   />
                 </div>
               </div>
@@ -218,12 +206,12 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
 
           {mode === 'forgot_password' && (
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-[#D1D5DB] mb-1.5">
                 Email Associata all'Account
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                  <Mail className="w-4 h-4" />
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#6B7280]">
+                  <Mail className="w-4 h-4" strokeWidth={1.75} />
                 </div>
                 <input
                   type="email"
@@ -232,7 +220,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                   placeholder="La tua email di registrazione"
                   autoCapitalize="none"
                   required
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                 />
               </div>
             </div>
@@ -241,9 +229,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
           {mode !== 'forgot_password' ? (
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Password
-                </label>
+                <label className="block text-xs font-semibold text-[#D1D5DB]">Password</label>
                 {mode === 'login' && (
                   <button
                     type="button"
@@ -252,15 +238,15 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                       setError(null);
                       setSuccessMessage(null);
                     }}
-                    className="text-[11px] text-indigo-400 hover:text-indigo-300 transition cursor-pointer"
+                    className="text-xs text-[#F59E0B] hover:text-[#FBBF24] cursor-pointer"
                   >
                     Password dimenticata?
                   </button>
                 )}
               </div>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                  <Lock className="w-4 h-4" />
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#6B7280]">
+                  <Lock className="w-4 h-4" strokeWidth={1.75} />
                 </div>
                 <input
                   type="password"
@@ -268,19 +254,17 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                   onChange={e => setPassword(e.target.value)}
                   placeholder="••••••••"
                   required
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                 />
               </div>
             </div>
           ) : (
             <>
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Nuova Password
-                </label>
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1.5">Nuova Password</label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <Lock className="w-4 h-4" />
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#6B7280]">
+                    <Lock className="w-4 h-4" strokeWidth={1.75} />
                   </div>
                   <input
                     type="password"
@@ -288,18 +272,16 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                     onChange={e => setNewPassword(e.target.value)}
                     placeholder="Minimo 4 caratteri"
                     required
-                    className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                    className="w-full pl-9 pr-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Conferma Nuova Password
-                </label>
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1.5">Conferma Nuova Password</label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <Lock className="w-4 h-4" />
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#6B7280]">
+                    <Lock className="w-4 h-4" strokeWidth={1.75} />
                   </div>
                   <input
                     type="password"
@@ -307,7 +289,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                     onChange={e => setConfirmPassword(e.target.value)}
                     placeholder="Ripeti la nuova password"
                     required
-                    className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500 transition"
+                    className="w-full pl-9 pr-3 py-2.5 bg-[#13151A] border border-[#2F333E] rounded-lg text-sm text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                   />
                 </div>
               </div>
@@ -317,31 +299,30 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
           <button
             type="submit"
             disabled={isLoading}
-            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold text-sm shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 mt-2"
+            className="w-full py-2.5 px-4 rounded-lg bg-[#EA580C] hover:bg-[#F97316] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 mt-2"
           >
             {isLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : mode === 'register' ? (
               <>
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-4 h-4" strokeWidth={1.75} />
                 <span>Crea Account</span>
               </>
             ) : mode === 'forgot_password' ? (
               <>
-                <KeyRound className="w-4 h-4" />
+                <KeyRound className="w-4 h-4" strokeWidth={1.75} />
                 <span>Reimposta Password</span>
               </>
             ) : (
               <>
-                <LogIn className="w-4 h-4" />
+                <LogIn className="w-4 h-4" strokeWidth={1.75} />
                 <span>Accedi a Comics Count</span>
               </>
             )}
           </button>
         </form>
 
-        {/* Toggle Mode Navigation */}
-        <div className="mt-6 pt-5 border-t border-slate-800/80 text-center">
+        <div className="mt-5 pt-4 border-t border-[#252831] text-center">
           {mode === 'forgot_password' ? (
             <button
               type="button"
@@ -350,10 +331,10 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                 setError(null);
                 setSuccessMessage(null);
               }}
-              className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold flex items-center justify-center gap-1.5 mx-auto transition cursor-pointer"
+              className="text-xs text-[#F59E0B] hover:text-[#FBBF24] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Torna alla schermata di Accesso</span>
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Torna al login</span>
             </button>
           ) : (
             <button
@@ -363,21 +344,15 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
                 setError(null);
                 setSuccessMessage(null);
               }}
-              className="text-xs text-slate-400 hover:text-indigo-400 transition cursor-pointer"
+              className="text-xs text-[#9CA3AF] hover:text-[#F3F4F6] cursor-pointer"
             >
               {mode === 'register' ? (
-                <>Hai già un account? <strong className="text-white">Accedi qui</strong></>
+                <>Hai già un account? <strong className="text-[#F3F4F6]">Accedi qui</strong></>
               ) : (
-                <>Nuovo utente? <strong className="text-white">Registrati gratis</strong></>
+                <>Nuovo utente? <strong className="text-[#F3F4F6]">Registrati gratis</strong></>
               )}
             </button>
           )}
-        </div>
-
-        {/* Privacy Note */}
-        <div className="mt-4 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/60 text-[11px] text-slate-400 text-center flex items-center justify-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-          <span>Database privato isolato con crittografia delle credenziali.</span>
         </div>
       </div>
     </div>

@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T17:30:00.000Z",
+  "title": "Design System: Comics Count — Archivio Editoriale Dark",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Arancio Fumetteria",
+        "canonical": "#EA580C",
+        "tonalRamp": ["#431407", "#7C2D12", "#9A3412", "#C2410C", "#EA580C", "#F97316", "#FB923C", "#FFEDD5"]
+      },
+      "accent-amber": {
+        "role": "secondary",
+        "displayName": "Ambra Pull-List",
+        "canonical": "#F59E0B",
+        "tonalRamp": ["#451A03", "#78350F", "#92400E", "#B45309", "#D97706", "#F59E0B", "#FBBF24", "#FEF3C7"]
+      },
+      "success": {
+        "role": "tertiary",
+        "displayName": "Verde Smeraldo Archivio",
+        "canonical": "#16A34A",
+        "tonalRamp": ["#052E16", "#14532D", "#166534", "#15803D", "#16A34A", "#22C55E", "#4ADE80", "#DCFCE7"]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Grafite Profondo",
+        "canonical": "#111216",
+        "tonalRamp": ["#0A0B0E", "#111216", "#16181E", "#1A1D24", "#22262F", "#2F333E", "#6B7280", "#F3F4F6"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Page Title", "purpose": "Intestazioni principali delle viste" },
+      "headline": { "displayName": "Section & Modal Title", "purpose": "Titoli di sezione, drawer ispettore e modali" },
+      "body": { "displayName": "UI Body", "purpose": "Etichette, controlli, metadati e note" },
+      "mono": { "displayName": "Tabular Numerals", "purpose": "Prezzi, sconti, codici ISBN/EAN, date e conteggi" }
+    },
+    "shadows": [
+      { "name": "cover-elevation", "value": "0 6px 18px rgba(0, 0, 0, 0.45)", "purpose": "Profondità per le copertine dello scaffale e i poster selezionati" },
+      { "name": "drawer-overlay", "value": "0 18px 48px rgba(0, 0, 0, 0.65)", "purpose": "Modali e pannelli sovrapposti" }
+    ],
+    "motion": [
+      { "name": "ease-tactile", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Transizioni rapide 160ms per stati hover, active e selezione" }
+    ],
+    "breakpoints": [
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Azione principale in arancio fumetteria per aggiungere o salvare albi.",
+      "html": "<button class=\"ds-btn-primary\">+ Nuovo fumetto</button>",
+      "css": ".ds-btn-primary { background: #EA580C; color: #FFFFFF; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 13px; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: none; cursor: pointer; transition: background 160ms cubic-bezier(0.16,1,0.3,1), transform 160ms; } .ds-btn-primary:hover { background: #F97316; } .ds-btn-primary:active { transform: scale(0.98); }"
+    },
+    {
+      "name": "Sidebar Nav Item",
+      "kind": "nav",
+      "description": "Voce di navigazione nella rail sinistra con stato attivo e conteggio tabellare.",
+      "html": "<div class=\"ds-nav-item active\"><span>Libreria</span><span class=\"ds-nav-count\">659</span></div>",
+      "css": ".ds-nav-item { display: flex; align-items: center; justify-content: space-between; padding: 9px 11px; border-radius: 8px; font-size: 13px; font-weight: 500; color: #9CA3AF; border: 1px solid transparent; } .ds-nav-item.active { background: #22262F; color: #F3F4F6; font-weight: 600; border-color: #323642; } .ds-nav-count { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #9CA3AF; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Budget Strip",
+      "kind": "custom",
+      "description": "Fascia orizzontale Budget & Saldo Mensile in testa all'area operativa.",
+      "html": "<div class=\"ds-budget\"><div class=\"ds-budget-top\"><span>Speso <strong>€ 97,26</strong> su € 140,00</span><span class=\"ds-budget-net\">Netto: € 69,26</span></div><div class=\"ds-budget-track\"><div class=\"ds-budget-fill\" style=\"width:69%\"></div></div></div>",
+      "css": ".ds-budget { background: #1A1D24; border: 1px solid #282B34; border-radius: 12px; padding: 12px 16px; color: #9CA3AF; font-size: 13px; } .ds-budget-top { display: flex; justify-content: space-between; margin-bottom: 8px; } .ds-budget strong { color: #F3F4F6; font-family: 'IBM Plex Mono', monospace; } .ds-budget-net { color: #4ADE80; font-weight: 600; font-family: 'IBM Plex Mono', monospace; } .ds-budget-track { height: 7px; border-radius: 99px; background: #111216; border: 1px solid #252831; overflow: hidden; } .ds-budget-fill { height: 100%; background: #F59E0B; border-radius: 99px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Archivio Editoriale Dark",
+    "overview": "Comics Count combina l'architettura ordinata di una libreria editoriale a tre colonne con una palette scura in grafite caldo progettata per far risaltare i colori reali delle copertine senza affaticare la vista.",
+    "keyCharacteristics": [
+      "Architettura desktop a 3 pannelli (rail sinistra + area centrale + drawer ispettore destro).",
+      "Superfici tonali piatte su scala grafite caldo (#111216 -> #16181E -> #1A1D24 -> #22262F).",
+      "Accenti semantici rigorosi in Arancio (#EA580C), Ambra (#F59E0B) e Smeraldo (#16A34A)."
+    ],
+    "rules": [
+      { "name": "The Cover-First Neutrality Rule", "body": "Gli accenti arancio e ambra restano su pulsanti primari, bordi di selezione e indicatori di stato affinché le copertine restino protagoniste.", "section": "colors" }
+    ],
+    "dos": [
+      "Do usare tabular-nums (IBM Plex Mono) su ogni cifra monetaria, percentuale e codice a barre.",
+      "Do usare icone vettoriali Lucide uniformi (strokeWidth={1.75}) e pallini colorati editore al posto delle emoji."
+    ],
+    "donts": [
+      "Don't usare gradienti di sfondo sui pulsanti, testo sfumato o backdrop-filter: blur sulle card dati.",
+      "Don't inserire etichette eyebrow/kicker sopra i titoli delle sezioni."
+    ]
+  }
+}

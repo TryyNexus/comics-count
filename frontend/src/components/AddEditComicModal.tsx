@@ -1,17 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Comic, Publisher, ComicStatus, PurchaseChannel, MetadataSearchResult } from '../types';
-import { 
-  X, 
-  Search, 
-  Loader2, 
-  Image as ImageIcon, 
-  Upload, 
-  ExternalLink, 
-  Check, 
-  Barcode, 
+import {
+  X,
+  Search,
+  Loader2,
+  Upload,
+  ExternalLink,
+  Check,
+  Barcode,
   Sparkles,
   BookOpen,
-  CloudCheck,
   AlertCircle
 } from 'lucide-react';
 import { api } from '../api';
@@ -61,7 +59,6 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   const [channel, setChannel] = useState<PurchaseChannel>('Fumetteria');
   const [notes, setNotes] = useState('');
 
-  // Auto-save & save states
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<MetadataSearchResult[]>([]);
@@ -114,16 +111,13 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
     setSearchResults([]);
     setSearchError(null);
 
-    // After state settles, enable auto-save
     const t = setTimeout(() => {
       isInitialMount.current = false;
     }, 200);
     return () => clearTimeout(t);
   }, [comicToEdit, isOpen, currentYear, currentMonth, publishers]);
 
-  // Real-time Debounced Auto-Save for existing comics
   useEffect(() => {
-    // Only auto-save if editing an existing comic with valid ID
     if (!isOpen || !comicToEdit || !comicToEdit.id || comicToEdit.id <= 0) return;
     if (isInitialMount.current) return;
     if (!title.trim()) return;
@@ -162,7 +156,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
 
         await api.updateComic(comicToEdit.id, payload);
         setAutoSaveStatus('saved');
-        onSaved(); // Notify parent of real-time update
+        onSaved();
       } catch (err) {
         console.error('Auto-save error:', err);
         setAutoSaveStatus('error');
@@ -205,12 +199,11 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   const handleSelectResult = (res: MetadataSearchResult) => {
     if (res.coverUrl) {
       setCoverUrl(res.coverUrl);
-      setLocalCoverPath(''); // Reset cached cover so the new cover is downloaded & displayed
+      setLocalCoverPath('');
     }
     if (res.isbn) {
       setIsbn(res.isbn);
     }
-    // Auto-fill price from metadata result (always updates the input, user can still freely edit it)
     if (res.price !== undefined && res.price !== null) {
       setPurchasePrice(String(res.price));
     } else if (res.coverPrice !== undefined && res.coverPrice !== null) {
@@ -223,7 +216,6 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
       setCoverPrice(String(res.price));
     }
 
-    // If publisher is not selected or matches
     if (res.publisher) {
       const match = publishers.find(p => p.name.toLowerCase().includes(res.publisher!.toLowerCase()));
       if (match) setPublisherId(match.id);
@@ -237,7 +229,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
       const res = await api.uploadCover(file);
       setLocalCoverPath(res.localPath);
       setCoverUrl(res.dataUrl || res.localPath);
-    } catch (err) {
+    } catch {
       alert('Errore nel caricamento del file');
     }
   };
@@ -296,127 +288,125 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   const googleImagesUrl = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${title} ${issueNumber} comic cover`)}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="glass-surface-elevated border border-white/10 rounded-2xl max-w-3xl w-full shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col backdrop-blur-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
+      <div className="bg-[#16181E] border border-[#2F333E] rounded-2xl max-w-3xl w-full shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="p-5 bg-white/2 border-b border-white/6 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center">
-              <BookOpen className="w-4.5 h-4.5" />
+        <div className="p-5 bg-[#1A1D24] border-b border-[#252831] flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#EA580C]/15 border border-[#EA580C]/35 text-[#F97316] flex items-center justify-center shrink-0">
+              <BookOpen className="w-4.5 h-4.5" strokeWidth={1.75} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold text-white">
-                  {comicToEdit ? 'Modifica Scheda Fumetto' : 'Aggiungi Nuovo Fumetto'}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-base font-bold text-[#F3F4F6]">
+                  {comicToEdit && comicToEdit.id > 0 ? 'Modifica Scheda Fumetto' : 'Nuovo Fumetto'}
                 </h2>
                 {comicToEdit && comicToEdit.id > 0 && (
-                  <div className="text-[11px] flex items-center gap-1">
+                  <div className="text-[11px]">
                     {autoSaveStatus === 'saving' && (
-                      <span className="flex items-center gap-1 text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 animate-pulse">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        Salvataggio dal vivo...
+                      <span className="inline-flex items-center gap-1 text-[#FBBF24] bg-[#F59E0B]/10 px-2 py-0.5 rounded border border-[#F59E0B]/25">
+                        <Loader2 className="w-3 h-3 animate-spin" /> Salvataggio...
                       </span>
                     )}
                     {autoSaveStatus === 'saved' && (
-                      <span className="flex items-center gap-1 text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                        <Check className="w-3 h-3" />
-                        Salvato in tempo reale
+                      <span className="inline-flex items-center gap-1 text-[#4ADE80] bg-[#16A34A]/15 px-2 py-0.5 rounded border border-[#16A34A]/30">
+                        <Check className="w-3 h-3" /> Salvato
                       </span>
                     )}
                     {autoSaveStatus === 'error' && (
-                      <span className="flex items-center gap-1 text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded-full border border-rose-500/20">
-                        <AlertCircle className="w-3 h-3" />
-                        Errore salvataggio
+                      <span className="inline-flex items-center gap-1 text-[#EF4444] bg-[#EF4444]/10 px-2 py-0.5 rounded border border-[#EF4444]/25">
+                        <AlertCircle className="w-3 h-3" /> Errore salvataggio
                       </span>
                     )}
                   </div>
                 )}
               </div>
-              <p className="text-xs text-slate-400">
-                {comicToEdit && comicToEdit.id > 0 
-                  ? 'Le modifiche vengono salvate in automatico in tempo reale' 
-                  : 'Inserimento record con ricerca metadati online, copertina e contabilità'}
+              <p className="text-xs text-[#9CA3AF]">
+                {comicToEdit && comicToEdit.id > 0
+                  ? 'Le modifiche vengono salvate automaticamente in tempo reale'
+                  : 'Inserimento con ricerca metadati HoVistoCose, MangaDex e contabilità'}
               </p>
             </div>
           </div>
-          <button 
+          <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-[#22262F] cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSave} className="p-6 overflow-y-auto grow space-y-6">
-          {/* Section 1: Identification & Online Search */}
-          <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 space-y-4">
+        {/* Form */}
+        <form onSubmit={handleSave} className="p-5 sm:p-6 overflow-y-auto grow space-y-5">
+          {/* Section 1 */}
+          <div className="bg-[#111216] border border-[#252831] rounded-xl p-4 space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
-                1. Dati Principali & Ricerca Automatica Online
+              <span className="text-xs font-bold text-[#F59E0B] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Dati principali e ricerca metadati</span>
               </span>
-              <a 
-                href={googleImagesUrl} 
-                target="_blank" 
+              <a
+                href={googleImagesUrl}
+                target="_blank"
                 rel="noreferrer"
-                className="text-[11px] text-slate-400 hover:text-indigo-300 flex items-center gap-1 transition"
+                className="text-xs text-[#9CA3AF] hover:text-[#F3F4F6] inline-flex items-center gap-1"
               >
-                Cerca su Google Immagini <ExternalLink className="w-3 h-3" />
+                <span>Google Immagini</span>
+                <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
               </a>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">
                   Titolo / Testata *
                 </label>
-                <input 
+                <input
                   type="text"
                   required
                   placeholder="es. Absolute Batman, Spider-Man Masterseries..."
                   value={title}
                   onChange={e => setTitle(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">
                   Numero / Volume (#)
                 </label>
-                <input 
+                <input
                   type="text"
-                  placeholder="es. 15, Vol. 1, 3/10..."
+                  placeholder="es. 15, Vol. 1..."
                   value={issueNumber}
                   onChange={e => setIssueNumber(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm font-mono focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">
                   Variante / Edizione Speciale
                 </label>
-                <input 
+                <input
                   type="text"
-                  placeholder="es. CVR A Nick Dragotta, Foil, Blank Cover, Variant Cappuccio..."
+                  placeholder="es. CVR A Nick Dragotta, Foil, Blank Cover..."
                   value={variantInfo}
                   onChange={e => setVariantInfo(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">
                   Casa Editrice / Categoria *
                 </label>
-                <select 
+                <select
                   value={publisherId}
                   onChange={e => setPublisherId(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 >
                   <option value="">Seleziona Editore</option>
                   {publishers.map(p => (
@@ -426,40 +416,37 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
               </div>
             </div>
 
-            {/* Pulsante Ricerca Automatica Metadati */}
-            {/* Pulsante Ricerca Automatica Metadati */}
-            <div className="pt-2">
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={handleSearchMetadata}
                 disabled={isSearching || !title.trim()}
-                className="w-full py-2.5 px-4 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/40 border border-indigo-500/50 text-indigo-200 font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer shadow-md shadow-indigo-600/10"
+                className="w-full py-2.5 px-4 rounded-lg bg-[#22262F] hover:bg-[#2B303B] border border-[#F59E0B]/40 text-[#FBBF24] font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {isSearching ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
-                    Ricerca in corso su HoVistoCose, MangaDex e Open Library...
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Ricerca su HoVistoCose, MangaDex e Open Library...</span>
                   </>
                 ) : (
                   <>
-                    <Search className="w-4 h-4 text-indigo-400" />
-                    Cerca su HoVistoCose & Database Online (ISBN/EAN e Copertina)
+                    <Search className="w-4 h-4" strokeWidth={1.75} />
+                    <span>Cerca su HoVistoCose &amp; Database Online (ISBN/EAN e Copertina)</span>
                   </>
                 )}
               </button>
 
               {searchError && (
-                <p className="text-xs text-amber-400 mt-2 bg-amber-500/10 border border-amber-500/20 p-2 rounded-lg">
+                <p className="text-xs text-[#FBBF24] mt-2 bg-[#F59E0B]/10 border border-[#F59E0B]/25 p-2.5 rounded-lg">
                   {searchError}
                 </p>
               )}
 
-              {/* Selettore Anteprime Copertine (2-4 risultati) */}
               {searchResults.length > 0 && (
-                <div className="mt-3 bg-slate-900 p-3.5 rounded-xl border border-slate-800">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-300 mb-2.5">
-                    <span>Risultati trovati ({searchResults.length}) - Clicca per selezionare:</span>
-                    <span className="text-[10px] text-emerald-400 font-mono">Fonte primaria: HoVistoCose</span>
+                <div className="mt-3 bg-[#16181E] p-3.5 rounded-xl border border-[#282B34]">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[#D1D5DB] mb-2.5">
+                    <span>Risultati trovati ({searchResults.length})</span>
+                    <span className="text-[11px] text-[#4ADE80] font-mono">HoVistoCose / Metadata</span>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {searchResults.map((res, i) => {
@@ -469,48 +456,40 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                         : (res.thumbnailUrl || res.coverUrl);
 
                       return (
-                        <div 
+                        <div
                           key={i}
                           onClick={() => handleSelectResult(res)}
-                          className={`relative border rounded-lg p-2 cursor-pointer transition flex flex-col justify-between ${
-                            isSelected 
-                              ? 'bg-indigo-950/70 border-indigo-500 ring-2 ring-indigo-500/40 shadow-lg shadow-indigo-500/20' 
-                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                          className={`relative border rounded-lg p-2 cursor-pointer flex flex-col justify-between ${
+                            isSelected
+                              ? 'bg-[#22262F] border-[#F59E0B] ring-1 ring-[#F59E0B]'
+                              : 'bg-[#111216] border-[#252831] hover:border-[#3F4452]'
                           }`}
                         >
-                          <div className="aspect-3/4 w-full bg-slate-900 rounded overflow-hidden mb-2 relative">
+                          <div className="aspect-2/3 w-full bg-[#1A1D24] rounded overflow-hidden mb-2 relative">
                             {thumb ? (
-                              <img 
-                                src={thumb} 
-                                alt={res.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
+                              <img src={thumb} alt={res.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center text-slate-600 text-[10px]">
+                              <div className="w-full h-full flex items-center justify-center text-[#6B7280] text-[10px]">
                                 No Immagine
                               </div>
                             )}
                             {isSelected && (
-                              <div className="absolute top-1 right-1 bg-indigo-600 rounded-full p-1 text-white shadow">
-                                <Check className="w-3 h-3" />
+                              <div className="absolute top-1.5 right-1.5 bg-[#F59E0B] rounded-full p-1 text-[#111216]">
+                                <Check className="w-3 h-3" strokeWidth={2.5} />
                               </div>
                             )}
                           </div>
                           <div>
-                            <div className="text-[11px] font-semibold text-white truncate" title={res.title}>
+                            <div className="text-[11px] font-semibold text-[#F3F4F6] truncate" title={res.title}>
                               {res.title}
                             </div>
-                            <div className="text-[10px] text-slate-400 flex justify-between items-center mt-1">
-                              <span className="font-medium text-slate-300">{res.source}</span>
-                              <div className="flex items-center gap-1">
-                                {(res.price || res.coverPrice) && (
-                                  <span className="font-mono text-[9px] text-emerald-400 font-bold px-1 py-0.2 rounded bg-emerald-500/10 border border-emerald-500/20">
-                                    €{Number(res.price || res.coverPrice).toFixed(2)}
-                                  </span>
-                                )}
-                                {res.ean && <span className="font-mono text-[9px] text-indigo-300 font-bold">EAN ✓</span>}
-                              </div>
+                            <div className="text-[10px] text-[#9CA3AF] flex justify-between items-center mt-1">
+                              <span>{res.source}</span>
+                              {(res.price || res.coverPrice) && (
+                                <span className="font-mono text-[#4ADE80] font-semibold">
+                                  €{Number(res.price || res.coverPrice).toFixed(2)}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -522,66 +501,66 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
             </div>
           </div>
 
-          {/* Section 2: Temporal & Economics */}
-          <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 space-y-4">
-            <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block">
-              2. Tempistica & Contabilità Economica
+          {/* Section 2 */}
+          <div className="bg-[#111216] border border-[#252831] rounded-xl p-4 space-y-4">
+            <span className="text-xs font-bold text-[#4ADE80] block">
+              Tempistica e contabilità economica
             </span>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Anno *</label>
-                <select 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Anno *</label>
+                <select
                   value={year}
                   onChange={e => setYear(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 >
                   {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Mese *</label>
-                <select 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Mese *</label>
+                <select
                   value={month}
                   onChange={e => setMonth(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 >
                   {MONTHS.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Prezzo Pagato (€) *</label>
-                <input 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Prezzo Pagato (€) *</label>
+                <input
                   type="number"
                   step="0.01"
                   required
                   value={purchasePrice}
                   onChange={e => setPurchasePrice(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm font-mono focus:border-indigo-500 focus:outline-hidden font-bold"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm font-mono font-bold focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Prezzo Copertina (€)</label>
-                <input 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Prezzo Copertina (€)</label>
+                <input
                   type="number"
                   step="0.01"
                   value={coverPrice}
                   onChange={e => setCoverPrice(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm font-mono focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm font-mono focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Stato</label>
-                <select 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Stato</label>
+                <select
                   value={status}
                   onChange={e => setStatus(e.target.value as ComicStatus)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 >
                   <option value="In uscita">In uscita</option>
                   <option value="Preordinato">Preordinato</option>
@@ -594,11 +573,11 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Canale Acquisto</label>
-                <select 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Canale Acquisto</label>
+                <select
                   value={channel}
                   onChange={e => setChannel(e.target.value as PurchaseChannel)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 >
                   <option value="Fumetteria">Fumetteria</option>
                   <option value="Edicola">Edicola</option>
@@ -611,54 +590,54 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Data Uscita / Acquisto</label>
-                <input 
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Data Uscita / Acquisto</label>
+                <input
                   type="date"
                   value={releaseDate}
                   onChange={e => setReleaseDate(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                  className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                 />
               </div>
             </div>
           </div>
 
-          {/* Section 3: Barcode, Cover URL & Notes */}
-          <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 space-y-4">
-            <span className="text-xs font-bold text-amber-400 uppercase tracking-wider block">
-              3. Identificativo Univoco & Copertina
+          {/* Section 3 */}
+          <div className="bg-[#111216] border border-[#252831] rounded-xl p-4 space-y-4">
+            <span className="text-xs font-bold text-[#D1D5DB] block">
+              Codice a barre, copertina e note
             </span>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">
                   Codice a Barre (ISBN / EAN / UPC)
                 </label>
                 <div className="relative">
-                  <input 
+                  <input
                     type="text"
                     placeholder="es. 9788828795551"
                     value={isbn}
                     onChange={e => setIsbn(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-2 text-white text-sm font-mono focus:border-indigo-500 focus:outline-hidden"
+                    className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg pl-8 pr-3 py-2 text-[#F3F4F6] text-sm font-mono focus:border-[#F59E0B] focus:outline-hidden"
                   />
-                  <Barcode className="w-4 h-4 text-slate-500 absolute left-2.5 top-2.5" />
+                  <Barcode className="w-4 h-4 text-[#6B7280] absolute left-2.5 top-2.5" strokeWidth={1.75} />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">
                   URL Copertina / Carica File
                 </label>
                 <div className="flex gap-2">
-                  <input 
+                  <input
                     type="text"
                     placeholder="https://..."
                     value={coverUrl}
                     onChange={e => setCoverUrl(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                    className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
                   />
-                  <label className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg cursor-pointer flex items-center gap-1 text-xs transition shrink-0">
-                    <Upload className="w-4 h-4" />
+                  <label className="px-3 py-2 bg-[#22262F] hover:bg-[#2B303B] border border-[#323642] text-[#F3F4F6] rounded-lg cursor-pointer inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
+                    <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>Upload</span>
                     <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
                   </label>
@@ -667,30 +646,23 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
             </div>
 
             {(coverUrl || localCoverPath) && (
-              <div className="flex items-center gap-4 p-3 bg-slate-900/80 border border-slate-800 rounded-lg">
-                <div className="w-14 h-20 bg-slate-950 rounded border border-slate-700 overflow-hidden shrink-0">
+              <div className="flex items-center gap-4 p-3 bg-[#16181E] border border-[#282B34] rounded-lg">
+                <div className="w-12 h-18 bg-[#111216] rounded border border-[#2F333E] overflow-hidden shrink-0">
                   <img
                     src={getComicCoverUrl({ local_cover_path: localCoverPath, cover_url: coverUrl }) || ''}
                     alt="Anteprima copertina"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
+                    onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
                   />
                 </div>
-                <div className="text-xs space-y-1">
-                  <div className="font-semibold text-slate-200">Anteprima Copertina Attuale</div>
-                  <div className="text-slate-400 text-[11px] truncate max-w-md">
-                    {coverUrl || localCoverPath}
-                  </div>
+                <div className="text-xs space-y-1 min-w-0">
+                  <div className="font-semibold text-[#F3F4F6]">Anteprima copertina</div>
+                  <div className="text-[#9CA3AF] text-[11px] truncate max-w-md">{coverUrl || localCoverPath}</div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setCoverUrl('');
-                      setLocalCoverPath('');
-                    }}
-                    className="text-[11px] text-red-400 hover:text-red-300 font-medium cursor-pointer"
+                    onClick={() => { setCoverUrl(''); setLocalCoverPath(''); }}
+                    className="text-[11px] text-[#EF4444] hover:underline font-medium cursor-pointer"
                   >
                     Rimuovi copertina
                   </button>
@@ -699,42 +671,40 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Note / Note Edizione</label>
-              <textarea 
+              <label className="block text-xs font-semibold text-[#D1D5DB] mb-1">Note / Edizione</label>
+              <textarea
                 rows={2}
-                placeholder="es. Firmato da Simone Di Meo al Comicon, tiratura limitata, condizioni perfette..."
+                placeholder="es. Firmato al Comicon, tiratura limitata, condizioni perfette..."
                 value={notes}
                 onChange={e => setNotes(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-hidden"
+                className="w-full bg-[#1A1D24] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-sm focus:border-[#F59E0B] focus:outline-hidden"
               />
             </div>
           </div>
 
-          {/* Modal Actions */}
-          <div className="flex items-center justify-between pt-4 border-t border-slate-800">
-            <div className="text-xs text-slate-400">
+          <div className="flex items-center justify-between pt-3 border-t border-[#252831]">
+            <div className="text-xs text-[#9CA3AF]">
               {comicToEdit && comicToEdit.id > 0 && autoSaveStatus === 'saved' && (
-                <span className="text-emerald-400 flex items-center gap-1 font-medium">
-                  <Check className="w-3.5 h-3.5" />
-                  Tutte le modifiche sono state salvate
+                <span className="text-[#4ADE80] inline-flex items-center gap-1 font-medium">
+                  <Check className="w-3.5 h-3.5" /> Modifiche salvate
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-white transition"
+                className="px-4 py-2 text-xs font-semibold text-[#9CA3AF] hover:text-white rounded-lg hover:bg-[#22262F] cursor-pointer"
               >
                 {comicToEdit ? 'Chiudi' : 'Annulla'}
               </button>
               <button
                 type="submit"
                 disabled={isSaving}
-                className="px-6 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                className="px-5 py-2 rounded-lg bg-[#EA580C] hover:bg-[#F97316] text-white font-semibold text-xs inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
-                {isSaving && <Loader2 className="w-4 h-4 animate-spin" />}
-                {comicToEdit ? 'Salva e Chiudi' : 'Salva Fumetto'}
+                {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{comicToEdit ? 'Salva e Chiudi' : 'Salva Fumetto'}</span>
               </button>
             </div>
           </div>
