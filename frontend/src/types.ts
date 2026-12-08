@@ -63,6 +63,18 @@ export interface Comic {
   updated_at?: string;
 }
 
+export interface LinkedSaleComic {
+  id: number;
+  title: string;
+  series?: string;
+  issue_number?: string;
+  variant_info?: string;
+  purchase_price?: number;
+  cover_url?: string;
+  local_cover_path?: string;
+  status?: ComicStatus;
+}
+
 export interface SaleRefund {
   id: number;
   year: string;
@@ -72,13 +84,16 @@ export interface SaleRefund {
   channel: string;
   notes?: string;
   date?: string;
-  comic_id?: number;
+  comic_id?: number | null;
+  comic_ids?: number[];
+  linked_comics?: LinkedSaleComic[];
+  comics_count?: number;
   cover_url?: string;
   local_cover_path?: string;
   series?: string;
   issue_number?: string;
-  purchase_price?: number;
-  comic_status?: ComicStatus;
+  purchase_price?: number | null;
+  comic_status?: ComicStatus | null;
   created_at?: string;
 }
 

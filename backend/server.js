@@ -657,15 +657,106 @@ app.post('/api/publishers', (req, res) => {
 // SALES / REFUNDS (MULTI-USER)
 // -------------------------------------------------------------
 
+function normalizeSaleComicIds(input = {}) {
+  let raw = input.comic_ids;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        raw = JSON.parse(trimmed);
+      } catch {
+        raw = trimmed.split(',').map(v => v.trim());
+      }
+    } else {
+      raw = [];
+    }
+  }
+
+  const seen = new Set();
+  const ids = [];
+  if (Array.isArray(raw)) {
+    for (const val of raw) {
+      const n = Number(val);
+      if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+        seen.add(n);
+        ids.push(n);
+      }
+    }
+  }
+
+  if (ids.length === 0 && input.comic_id !== undefined && input.comic_id !== null && input.comic_id !== '') {
+    const single = Number(input.comic_id);
+    if (Number.isInteger(single) && single > 0) {
+      ids.push(single);
+    }
+  }
+
+  return ids;
+}
+
+function enrichSalesRows(rows, userId) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+
+  const allIds = new Set();
+  const rowIdsMap = new Map();
+
+  for (const row of rows) {
+    const ids = normalizeSaleComicIds(row);
+    rowIdsMap.set(row.id, ids);
+    for (const cid of ids) {
+      allIds.add(cid);
+    }
+  }
+
+  const comicsMap = new Map();
+  if (allIds.size > 0) {
+    const idList = Array.from(allIds);
+    const placeholders = idList.map(() => '?').join(', ');
+    const comicRows = db.prepare(`
+      SELECT id, title, series, issue_number, variant_info, purchase_price, cover_url, local_cover_path, status
+      FROM comics
+      WHERE user_id = ? AND id IN (${placeholders})
+    `).all(userId, ...idList);
+
+    for (const c of comicRows) {
+      comicsMap.set(c.id, c);
+    }
+  }
+
+  return rows.map((row) => {
+    const comicIds = rowIdsMap.get(row.id) || [];
+    const linkedComics = comicIds
+      .map(cid => comicsMap.get(cid))
+      .filter(Boolean);
+
+    const firstWithCover = linkedComics.find(c => c.cover_url || c.local_cover_path) || linkedComics[0] || null;
+    const totalPurchasePrice = linkedComics.length > 0
+      ? Number(linkedComics.reduce((sum, c) => sum + (Number(c.purchase_price) || 0), 0).toFixed(2))
+      : null;
+
+    return {
+      ...row,
+      comic_id: comicIds[0] || null,
+      comic_ids: comicIds,
+      linked_comics: linkedComics,
+      comics_count: comicIds.length > 0 ? comicIds.length : 1,
+      cover_url: firstWithCover ? (firstWithCover.cover_url || null) : null,
+      local_cover_path: firstWithCover ? (firstWithCover.local_cover_path || null) : null,
+      series: linkedComics[0]?.series || null,
+      issue_number: linkedComics.length === 1 ? (linkedComics[0]?.issue_number || null) : null,
+      comic_status: linkedComics[0]?.status || null,
+      purchase_price: totalPurchasePrice
+    };
+  });
+}
+
 app.get('/api/sales', authMiddleware, (req, res) => {
   try {
     const userId = req.user.id;
     const { year, month } = req.query;
     let query = `
-      SELECT s.*, 
-             c.cover_url, c.local_cover_path, c.series, c.issue_number, c.purchase_price, c.status as comic_status
+      SELECT s.*
       FROM sales_refunds s
-      LEFT JOIN comics c ON s.comic_id = c.id
       WHERE s.user_id = ?
     `;
     const params = [userId];
@@ -679,7 +770,7 @@ app.get('/api/sales', authMiddleware, (req, res) => {
     }
     query += ' ORDER BY s.year DESC, s.id DESC';
     const items = db.prepare(query).all(...params);
-    res.json(items);
+    res.json(enrichSalesRows(items, userId));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -688,27 +779,39 @@ app.get('/api/sales', authMiddleware, (req, res) => {
 app.post('/api/sales', authMiddleware, (req, res) => {
   try {
     const userId = req.user.id;
-    const { year, month, title, price, channel, notes, date, comic_id, markAsSold } = req.body;
+    const { year, month, title, price, channel, notes, date, markAsSold } = req.body;
+    const comicIds = normalizeSaleComicIds(req.body);
+    const primaryComicId = comicIds[0] || null;
+    const comicIdsJson = comicIds.length > 0 ? JSON.stringify(comicIds) : null;
+
     const stmt = db.prepare(`
-      INSERT INTO sales_refunds (user_id, year, month, title, price, channel, notes, date, comic_id) 
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO sales_refunds (user_id, year, month, title, price, channel, notes, date, comic_id, comic_ids) 
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const result = stmt.run(userId, year, month || null, title, Number(price) || 0, channel || 'Vinted', notes || null, date || null, comic_id ? Number(comic_id) : null);
+    const result = stmt.run(
+      userId,
+      year,
+      month || null,
+      title,
+      Number(price) || 0,
+      channel || 'Vinted',
+      notes || null,
+      date || null,
+      primaryComicId,
+      comicIdsJson
+    );
     
-    // Se l'utente ha scelto di segnare il fumetto come Venduto nella collezione
-    if (markAsSold && comic_id) {
-      db.prepare("UPDATE comics SET status = 'Venduto', updated_at = datetime('now') WHERE id = ? AND user_id = ?")
-        .run(comic_id, userId);
-      broadcastSyncEvent(userId, 'comic_status_changed', { id: Number(comic_id), status: 'Venduto' });
+    // Se l'utente ha scelto di segnare i fumetti come Venduti nella collezione
+    if (markAsSold && comicIds.length > 0) {
+      const updateStmt = db.prepare("UPDATE comics SET status = 'Venduto', updated_at = datetime('now') WHERE id = ? AND user_id = ?");
+      for (const cid of comicIds) {
+        updateStmt.run(cid, userId);
+        broadcastSyncEvent(userId, 'comic_status_changed', { id: cid, status: 'Venduto' });
+      }
     }
 
-    const item = db.prepare(`
-      SELECT s.*, 
-             c.cover_url, c.local_cover_path, c.series, c.issue_number, c.purchase_price, c.status as comic_status
-      FROM sales_refunds s
-      LEFT JOIN comics c ON s.comic_id = c.id
-      WHERE s.id = ? AND s.user_id = ?
-    `).get(result.lastInsertRowid, userId);
+    const raw = db.prepare('SELECT * FROM sales_refunds WHERE id = ? AND user_id = ?').get(result.lastInsertRowid, userId);
+    const item = enrichSalesRows(raw ? [raw] : [], userId)[0] || raw;
 
     broadcastSyncEvent(userId, 'sales_updated', { item });
     res.json(item);
@@ -721,7 +824,7 @@ app.put('/api/sales/:id', authMiddleware, (req, res) => {
   try {
     const userId = req.user.id;
     const saleId = Number(req.params.id);
-    const { year, month, title, price, channel, notes, date, comic_id, markAsSold } = req.body;
+    const { year, month, title, price, channel, notes, date, markAsSold } = req.body;
 
     const existing = db.prepare('SELECT * FROM sales_refunds WHERE id = ?').get(saleId);
     if (!existing) {
@@ -731,25 +834,37 @@ app.put('/api/sales/:id', authMiddleware, (req, res) => {
       return res.status(403).json({ error: 'Non autorizzato a modificare questa vendita' });
     }
 
-    db.prepare(`
-      UPDATE sales_refunds
-      SET year = ?, month = ?, title = ?, price = ?, channel = ?, notes = ?, date = ?, comic_id = ?
-      WHERE id = ?
-    `).run(year, month || null, title, Number(price) || 0, channel || 'Vinted', notes || null, date || null, comic_id ? Number(comic_id) : null, saleId);
+    const oldComicIds = normalizeSaleComicIds(existing);
+    const hasComicIdsField = req.body.comic_ids !== undefined || req.body.comic_id !== undefined;
+    const newComicIds = hasComicIdsField ? normalizeSaleComicIds(req.body) : oldComicIds;
+    const primaryComicId = newComicIds[0] || null;
+    const comicIdsJson = newComicIds.length > 0 ? JSON.stringify(newComicIds) : null;
 
-    if (markAsSold && comic_id) {
-      db.prepare("UPDATE comics SET status = 'Venduto', updated_at = datetime('now') WHERE id = ? AND user_id = ?")
-        .run(comic_id, userId);
-      broadcastSyncEvent(userId, 'comic_status_changed', { id: Number(comic_id), status: 'Venduto' });
+    const removedIds = oldComicIds.filter(id => !newComicIds.includes(id));
+    if (removedIds.length > 0) {
+      const restoreStmt = db.prepare("UPDATE comics SET status = 'Acquistato', updated_at = datetime('now') WHERE id = ? AND user_id = ? AND status = 'Venduto'");
+      for (const cid of removedIds) {
+        restoreStmt.run(cid, userId);
+        broadcastSyncEvent(userId, 'comic_status_changed', { id: cid, status: 'Acquistato' });
+      }
     }
 
-    const item = db.prepare(`
-      SELECT s.*, 
-             c.cover_url, c.local_cover_path, c.series, c.issue_number, c.purchase_price, c.status as comic_status
-      FROM sales_refunds s
-      LEFT JOIN comics c ON s.comic_id = c.id
-      WHERE s.id = ?
-    `).get(saleId);
+    db.prepare(`
+      UPDATE sales_refunds
+      SET year = ?, month = ?, title = ?, price = ?, channel = ?, notes = ?, date = ?, comic_id = ?, comic_ids = ?
+      WHERE id = ?
+    `).run(year, month || null, title, Number(price) || 0, channel || 'Vinted', notes || null, date || null, primaryComicId, comicIdsJson, saleId);
+
+    if (markAsSold && newComicIds.length > 0) {
+      const updateStmt = db.prepare("UPDATE comics SET status = 'Venduto', updated_at = datetime('now') WHERE id = ? AND user_id = ?");
+      for (const cid of newComicIds) {
+        updateStmt.run(cid, userId);
+        broadcastSyncEvent(userId, 'comic_status_changed', { id: cid, status: 'Venduto' });
+      }
+    }
+
+    const raw = db.prepare('SELECT * FROM sales_refunds WHERE id = ?').get(saleId);
+    const item = enrichSalesRows(raw ? [raw] : [], userId)[0] || raw;
 
     broadcastSyncEvent(userId, 'sales_updated', { item });
     res.json(item);
@@ -769,10 +884,14 @@ app.delete('/api/sales/:id', authMiddleware, (req, res) => {
     if (existing.user_id && existing.user_id !== userId) {
       return res.status(403).json({ error: 'Non autorizzato a eliminare questa vendita' });
     }
+    const linkedIds = normalizeSaleComicIds(existing);
     db.prepare('DELETE FROM sales_refunds WHERE id = ?').run(saleId);
-    if (existing.comic_id) {
-      db.prepare("UPDATE comics SET status = 'Acquistato', updated_at = datetime('now') WHERE id = ? AND user_id = ? AND status = 'Venduto'").run(existing.comic_id, userId);
-      broadcastSyncEvent(userId, 'comic_status_changed', { id: Number(existing.comic_id), status: 'Acquistato' });
+    if (linkedIds.length > 0) {
+      const restoreStmt = db.prepare("UPDATE comics SET status = 'Acquistato', updated_at = datetime('now') WHERE id = ? AND user_id = ? AND status = 'Venduto'");
+      for (const cid of linkedIds) {
+        restoreStmt.run(cid, userId);
+        broadcastSyncEvent(userId, 'comic_status_changed', { id: cid, status: 'Acquistato' });
+      }
     }
     broadcastSyncEvent(userId, 'sales_updated', { id: saleId });
     res.json({ success: true });

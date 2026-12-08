@@ -14,7 +14,8 @@ import {
   ExternalLink,
   ArrowUpRight,
   Filter,
-  RefreshCw
+  Check,
+  Layers
 } from 'lucide-react';
 
 interface SalesViewProps {
@@ -53,6 +54,23 @@ function inferCategory(comic: { publisher_name?: string; title?: string }): 'DC'
   return 'Altro';
 }
 
+function buildAutoSaleTitle(list: { title: string; issue_number?: string }[]): string {
+  if (list.length === 0) return '';
+  if (list.length === 1) {
+    return list[0].issue_number ? `${list[0].title} #${list[0].issue_number}` : list[0].title;
+  }
+  if (list.length === 2) {
+    const first = list[0].issue_number ? `${list[0].title} #${list[0].issue_number}` : list[0].title;
+    const second = list[1].issue_number ? `${list[1].title} #${list[1].issue_number}` : list[1].title;
+    return `${first} + ${second}`;
+  }
+  const preview = list
+    .slice(0, 2)
+    .map(c => (c.issue_number ? `${c.title} #${c.issue_number}` : c.title))
+    .join(', ');
+  return `Lotto ${list.length} fumetti (${preview} + altri ${list.length - 2})`;
+}
+
 export const SalesView: React.FC<SalesViewProps> = ({
   currentYear,
   currentMonth,
@@ -79,7 +97,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
   const [comicSearchQuery, setComicSearchQuery] = useState('');
-  const [selectedComic, setSelectedComic] = useState<PurchasedComic | null>(null);
+  const [selectedComics, setSelectedComics] = useState<PurchasedComic[]>([]);
+  const [bundleTitle, setBundleTitle] = useState('');
+  const [isTitleDirty, setIsTitleDirty] = useState(false);
+  const [isPriceDirty, setIsPriceDirty] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [salePrice, setSalePrice] = useState('');
   const [saleChannel, setSaleChannel] = useState('Vinted');
@@ -89,6 +110,26 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const [saleNotes, setSaleNotes] = useState('');
   const [markAsSold, setMarkAsSold] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const selectedComicIds = useMemo(() => new Set(selectedComics.map(c => c.id)), [selectedComics]);
+  const totalSelectedPurchasePrice = useMemo(
+    () => selectedComics.reduce((acc, c) => acc + (Number(c.purchase_price) || 0), 0),
+    [selectedComics]
+  );
+
+  const applySelectionUpdate = (
+    nextList: PurchasedComic[],
+    options?: { forceAutoTitle?: boolean; forceAutoPrice?: boolean }
+  ) => {
+    setSelectedComics(nextList);
+    if (options?.forceAutoTitle || !isTitleDirty) {
+      setBundleTitle(buildAutoSaleTitle(nextList));
+    }
+    if ((options?.forceAutoPrice || !isPriceDirty) && !editingSale) {
+      const totalCost = nextList.reduce((acc, c) => acc + (Number(c.purchase_price) || 0), 0);
+      setSalePrice(totalCost > 0 ? totalCost.toFixed(2) : '');
+    }
+  };
 
   useEffect(() => {
     loadSales();
@@ -126,8 +167,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
     setEditingSale(null);
     setSaleType('registered');
     setSelectedCategory(cat);
-    setSelectedComic(mapped);
-    setComicSearchQuery(mapped.title);
+    setSelectedComics([mapped]);
+    setBundleTitle(buildAutoSaleTitle([mapped]));
+    setIsTitleDirty(false);
+    setIsPriceDirty(false);
+    setComicSearchQuery('');
     setCustomTitle('');
     setSalePrice(mapped.purchase_price > 0 ? mapped.purchase_price.toFixed(2) : '');
     setSaleChannel('Vinted');
@@ -215,7 +259,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
     setEditingSale(null);
     setSaleType('registered');
     setSelectedCategory('Tutti');
-    setSelectedComic(null);
+    setSelectedComics([]);
+    setBundleTitle('');
+    setIsTitleDirty(false);
+    setIsPriceDirty(false);
     setComicSearchQuery('');
     setCustomTitle('');
     setSalePrice('');
@@ -234,47 +281,98 @@ export const SalesView: React.FC<SalesViewProps> = ({
     setEditingSale(sale);
     setSelectedCategory('Tutti');
     setIsDropdownOpen(false);
-    if (sale.comic_id) {
+    setComicSearchQuery('');
+
+    const ids = sale.comic_ids && sale.comic_ids.length > 0
+      ? sale.comic_ids
+      : (sale.comic_id ? [sale.comic_id] : []);
+
+    if (ids.length > 0) {
       setSaleType('registered');
-      const found = comicsCollection.find(c => c.id === sale.comic_id);
-      setSelectedComic(found || null);
-      setComicSearchQuery(sale.title);
-      if (found?.category) {
-        setSelectedCategory(found.category);
+      const resolved: PurchasedComic[] = [];
+      for (const cid of ids) {
+        const fromCollection = comicsCollection.find(c => c.id === cid);
+        if (fromCollection) {
+          resolved.push(fromCollection);
+          continue;
+        }
+        const fromLinked = sale.linked_comics?.find(c => c.id === cid);
+        if (fromLinked) {
+          resolved.push({
+            id: fromLinked.id,
+            title: fromLinked.title,
+            series: fromLinked.series,
+            issue_number: fromLinked.issue_number,
+            variant_info: fromLinked.variant_info,
+            category: inferCategory({ title: fromLinked.title }),
+            year: sale.year,
+            month: sale.month || currentMonth,
+            cover_url: fromLinked.cover_url,
+            local_cover_path: fromLinked.local_cover_path,
+            status: fromLinked.status || 'Venduto',
+            channel: 'Altro',
+            purchase_price: fromLinked.purchase_price || 0
+          });
+        }
       }
+      setSelectedComics(resolved);
+      setBundleTitle(sale.title);
+      setIsTitleDirty(true);
+      setIsPriceDirty(true);
+      if (resolved.length === 1 && resolved[0].category) {
+        setSelectedCategory(resolved[0].category);
+      }
+      setMarkAsSold(true);
     } else {
       setSaleType('custom');
+      setSelectedComics([]);
+      setBundleTitle('');
       setCustomTitle(sale.title);
+      setIsTitleDirty(true);
+      setIsPriceDirty(true);
+      setMarkAsSold(false);
     }
+
     setSalePrice(sale.price.toString());
     setSaleChannel(sale.channel || 'Vinted');
     setSaleYear(sale.year || currentYear);
     setSaleMonth(sale.month || currentMonth);
     setSaleDate(sale.date || (sale.created_at ? sale.created_at.split(' ')[0] : ''));
     setSaleNotes(sale.notes || '');
-    setMarkAsSold(false);
     setIsModalOpen(true);
     loadComicsCollection();
   };
 
-  const handleSelectComic = (comic: PurchasedComic) => {
-    setSelectedComic(comic);
-    setComicSearchQuery(comic.title);
-    if (comic.category) {
-      setSelectedCategory(comic.category);
+  const handleAddComic = (comic: PurchasedComic) => {
+    if (selectedComicIds.has(comic.id)) return;
+    applySelectionUpdate([...selectedComics, comic]);
+  };
+
+  const handleToggleComic = (comic: PurchasedComic) => {
+    if (selectedComicIds.has(comic.id)) {
+      applySelectionUpdate(selectedComics.filter(c => c.id !== comic.id));
+    } else {
+      applySelectionUpdate([...selectedComics, comic]);
     }
-    setIsDropdownOpen(false);
-    if (!salePrice) {
-      const suggested = comic.purchase_price || 0;
-      if (suggested > 0) setSalePrice(suggested.toFixed(2));
-    }
+  };
+
+  const handleRemoveComic = (comicId: number) => {
+    applySelectionUpdate(selectedComics.filter(c => c.id !== comicId));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const finalTitle = saleType === 'registered' ? (selectedComic ? selectedComic.title : comicSearchQuery.trim()) : customTitle.trim();
+    if (saleType === 'registered' && selectedComics.length === 0 && !comicSearchQuery.trim() && !bundleTitle.trim()) {
+      alert('Seleziona almeno un fumetto dalla collezione oppure usa "Fumetto Non Registrato".');
+      return;
+    }
+
+    const finalTitle = saleType === 'registered'
+      ? (bundleTitle.trim() || buildAutoSaleTitle(selectedComics) || comicSearchQuery.trim())
+      : customTitle.trim();
+
     if (!finalTitle) {
-      alert('Inserisci il titolo del fumetto venduto.');
+      alert('Inserisci il titolo della vendita.');
       return;
     }
 
@@ -286,6 +384,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
     setIsSubmitting(true);
     try {
+      const comicIds = saleType === 'registered' ? selectedComics.map(c => c.id) : [];
+      const shouldMarkAsSold = saleType === 'registered' && comicIds.length > 0 && markAsSold;
+
       const payload = {
         title: finalTitle,
         price: priceNum,
@@ -294,12 +395,16 @@ export const SalesView: React.FC<SalesViewProps> = ({
         month: saleMonth,
         date: saleDate,
         notes: saleNotes.trim() || undefined,
-        comic_id: saleType === 'registered' && selectedComic ? selectedComic.id : undefined,
-        markAsSold: saleType === 'registered' && !!selectedComic && markAsSold
+        comic_id: comicIds[0] ?? null,
+        comic_ids: comicIds,
+        markAsSold: shouldMarkAsSold
       };
 
-      const savedComicId = saleType === 'registered' && selectedComic ? selectedComic.id : undefined;
-      const shouldMarkAsSold = saleType === 'registered' && !!selectedComic && markAsSold;
+      const oldIds = editingSale
+        ? (editingSale.comic_ids && editingSale.comic_ids.length > 0
+            ? editingSale.comic_ids
+            : (editingSale.comic_id ? [editingSale.comic_id] : []))
+        : [];
 
       if (editingSale) {
         await api.updateSale(editingSale.id, payload);
@@ -307,8 +412,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
         await api.createSale(payload);
       }
 
-      if (savedComicId && shouldMarkAsSold) {
-        onStatusChange?.(savedComicId, 'Venduto');
+      if (editingSale) {
+        oldIds
+          .filter(cid => !comicIds.includes(cid))
+          .forEach(cid => onStatusChange?.(cid, 'Acquistato'));
+      }
+      if (shouldMarkAsSold) {
+        comicIds.forEach(cid => onStatusChange?.(cid, 'Venduto'));
       }
       onComicsRefresh?.();
 
@@ -327,9 +437,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
     try {
       const saleToDelete = sales.find(s => s.id === id);
       await api.deleteSale(id);
-      if (saleToDelete?.comic_id) {
-        onStatusChange?.(saleToDelete.comic_id, 'Acquistato');
-      }
+      const linkedIds = saleToDelete?.comic_ids && saleToDelete.comic_ids.length > 0
+        ? saleToDelete.comic_ids
+        : (saleToDelete?.comic_id ? [saleToDelete.comic_id] : []);
+      linkedIds.forEach(cid => onStatusChange?.(cid, 'Acquistato'));
       onComicsRefresh?.();
       loadSales();
       loadComicsCollection();
@@ -340,10 +451,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
   const filteredSales = useMemo(() => {
     return sales.filter(s => {
-      const matchesSearch = !searchFilter.trim() ||
-        s.title.toLowerCase().includes(searchFilter.toLowerCase()) ||
-        (s.channel && s.channel.toLowerCase().includes(searchFilter.toLowerCase())) ||
-        (s.notes && s.notes.toLowerCase().includes(searchFilter.toLowerCase()));
+      const q = searchFilter.trim().toLowerCase();
+      const linkedTitles = (s.linked_comics || []).map(c => c.title.toLowerCase()).join(' ');
+      const matchesSearch = !q ||
+        s.title.toLowerCase().includes(q) ||
+        linkedTitles.includes(q) ||
+        (s.channel && s.channel.toLowerCase().includes(q)) ||
+        (s.notes && s.notes.toLowerCase().includes(q));
 
       const matchesChannel = channelFilter === 'Tutti' || s.channel === channelFilter;
       return matchesSearch && matchesChannel;
@@ -353,6 +467,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const stats = useMemo(() => {
     const totalRevenue = filteredSales.reduce((acc, s) => acc + s.price, 0);
     const count = filteredSales.length;
+    const totalVolumes = filteredSales.reduce(
+      (acc, s) => acc + Math.max(1, s.comic_ids?.length || s.comics_count || 1),
+      0
+    );
 
     let totalProfit = 0;
     let itemsWithPurchasePrice = 0;
@@ -377,7 +495,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
       }
     });
 
-    return { totalRevenue, count, totalProfit, itemsWithPurchasePrice, topChannel };
+    return { totalRevenue, count, totalVolumes, totalProfit, itemsWithPurchasePrice, topChannel };
   }, [filteredSales]);
 
   const getChannelBadgeColor = (ch: string) => {
@@ -439,7 +557,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
         <div className="px-4 py-3.5">
           <div className="text-xs text-[#9CA3AF] font-medium">Fumetti venduti</div>
           <div className="text-lg font-bold text-[#F3F4F6] font-mono mt-0.5">
-            {stats.count} <span className="text-xs font-sans font-normal text-[#9CA3AF]">volumi</span>
+            {stats.totalVolumes}{' '}
+            <span className="text-xs font-sans font-normal text-[#9CA3AF]">
+              {stats.totalVolumes === stats.count
+                ? 'volumi'
+                : `volumi in ${stats.count} ${stats.count === 1 ? 'vendita' : 'vendite'}`}
+            </span>
           </div>
         </div>
 
@@ -546,6 +669,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
           {filteredSales.map((sale) => {
             const hasPurchase = sale.purchase_price !== undefined && sale.purchase_price !== null && sale.purchase_price > 0;
             const profit = hasPurchase ? (sale.price - (sale.purchase_price || 0)) : null;
+            const linkedCount = sale.comic_ids?.length || (sale.comic_id ? 1 : 0);
+            const isBundle = linkedCount > 1;
 
             return (
               <div
@@ -553,20 +678,25 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 className="p-3.5 sm:px-4 hover:bg-[#22262F]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-11 h-16 rounded-md bg-[#111216] border border-[#2F333E] overflow-hidden shrink-0 flex items-center justify-center">
-                    {sale.comic_id && (sale.cover_url || sale.local_cover_path) ? (
+                  <div className="relative w-11 h-16 rounded-md bg-[#111216] border border-[#2F333E] overflow-hidden shrink-0 flex items-center justify-center">
+                    {linkedCount > 0 && (sale.cover_url || sale.local_cover_path) ? (
                       <img
                         src={getComicCoverUrl({ cover_url: sale.cover_url || undefined, local_cover_path: sale.local_cover_path || undefined }) || undefined}
                         alt={sale.title}
                         className="w-full h-full object-cover"
                         onError={(e) => {
-                          handleCoverError(e, { cover_url: sale.cover_url, local_cover_path: sale.local_cover_path }, () => {
+                          handleCoverError(e, { cover_url: sale.cover_url || undefined, local_cover_path: sale.local_cover_path || undefined }, () => {
                             (e.target as HTMLElement).style.display = 'none';
                           });
                         }}
                       />
                     ) : (
                       <BookOpen className="w-4.5 h-4.5 text-[#6B7280]" strokeWidth={1.5} />
+                    )}
+                    {isBundle && (
+                      <span className="absolute bottom-0.5 right-0.5 px-1 py-px rounded bg-[#111216]/90 border border-[#F59E0B]/50 text-[10px] font-mono font-bold text-[#F59E0B]">
+                        ×{linkedCount}
+                      </span>
                     )}
                   </div>
 
@@ -575,7 +705,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       <h4 className="text-sm font-semibold text-[#F3F4F6] truncate max-w-md">
                         {sale.title}
                       </h4>
-                      {sale.comic_id ? (
+                      {isBundle ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30 font-mono">
+                          <Layers className="w-3 h-3" strokeWidth={1.75} />
+                          Lotto · {linkedCount} fumetti
+                        </span>
+                      ) : linkedCount === 1 ? (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30">
                           Collezione
                         </span>
@@ -589,6 +724,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       </span>
                     </div>
 
+                    {isBundle && sale.linked_comics && sale.linked_comics.length > 0 && (
+                      <p className="text-[11px] text-[#D1D5DB] truncate max-w-xl mt-0.5">
+                        {sale.linked_comics
+                          .map(c => (c.issue_number ? `${c.title} #${c.issue_number}` : c.title))
+                          .join(' · ')}
+                      </p>
+                    )}
+
                     <div className="flex items-center gap-3 text-xs text-[#9CA3AF] mt-1 flex-wrap">
                       <span className="flex items-center gap-1 font-mono text-[11px]">
                         <Calendar className="w-3 h-3 text-[#6B7280]" strokeWidth={1.75} />
@@ -597,7 +740,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
                       {hasPurchase && (
                         <span className="text-[11px] text-[#9CA3AF]">
-                          Pagato: <strong className="text-[#D1D5DB] font-mono">€ {sale.purchase_price?.toFixed(2).replace('.', ',')}</strong>
+                          {isBundle ? 'Pagato tot:' : 'Pagato:'}{' '}
+                          <strong className="text-[#D1D5DB] font-mono">€ {sale.purchase_price?.toFixed(2).replace('.', ',')}</strong>
                         </span>
                       )}
 
@@ -660,7 +804,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     {editingSale ? 'Modifica Vendita' : 'Registra Nuova Vendita'}
                   </h3>
                   <p className="text-xs text-[#9CA3AF]">
-                    Registra l'incasso e collega l'eventuale albo della collezione
+                    Registra l'incasso e collega uno o più albi della tua collezione
                   </p>
                 </div>
               </div>
@@ -679,7 +823,6 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     type="button"
                     onClick={() => {
                       setSaleType('registered');
-                      setSelectedComic(null);
                     }}
                     className={`py-2 px-3 rounded-md font-semibold flex items-center justify-center gap-2 cursor-pointer ${
                       saleType === 'registered'
@@ -695,7 +838,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     type="button"
                     onClick={() => {
                       setSaleType('custom');
-                      setSelectedComic(null);
+                      setSelectedComics([]);
+                      setBundleTitle('');
+                      setIsDropdownOpen(false);
                     }}
                     className={`py-2 px-3 rounded-md font-semibold flex items-center justify-center gap-2 cursor-pointer ${
                       saleType === 'custom'
@@ -711,198 +856,332 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
               {saleType === 'registered' ? (
                 <div className="space-y-3">
-                  {selectedComic ? (
-                    <div className="p-3.5 rounded-xl bg-[#1A1D24] border border-[#F59E0B]/50 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-15 shrink-0 bg-[#111216] rounded-md border border-[#2F333E] overflow-hidden">
-                          {selectedComic.cover_url || selectedComic.local_cover_path ? (
-                            <img
-                              src={getComicCoverUrl(selectedComic) || undefined}
-                              alt={selectedComic.title}
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                handleCoverError(e, selectedComic, () => {
-                                  (e.target as HTMLElement).style.display = 'none';
-                                });
-                              }}
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[#6B7280]">
-                              <BookOpen className="w-5 h-5" strokeWidth={1.5} />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${getCategoryBadgeClass(selectedComic.category)}`}>
-                            {selectedComic.category}
-                          </span>
-                          <h5 className="text-sm font-bold text-[#F3F4F6] truncate mt-1" title={selectedComic.title}>
-                            {selectedComic.title} {selectedComic.issue_number ? `#${selectedComic.issue_number}` : ''}
-                          </h5>
-                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#9CA3AF] flex-wrap">
-                            <span>{selectedComic.month} {selectedComic.year}</span>
-                            <span>•</span>
-                            <span>Pagato: <strong className="text-[#4ADE80] font-mono">€ {selectedComic.purchase_price?.toFixed(2)}</strong></span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedComic(null);
-                          setComicSearchQuery('');
+                  {/* Always-available Multi-Comic Picker */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                    <div className="md:col-span-5">
+                      <label className="block text-xs font-semibold text-[#D1D5DB] mb-1 flex items-center gap-1">
+                        <Filter className="w-3.5 h-3.5 text-[#F59E0B]" strokeWidth={1.75} /> 1. Categoria
+                      </label>
+                      <select
+                        value={selectedCategory}
+                        onChange={e => {
+                          setSelectedCategory(e.target.value as CategoryFilter);
                           setIsDropdownOpen(false);
                         }}
-                        className="px-3 py-1.5 text-xs font-semibold text-[#F3F4F6] bg-[#22262F] hover:bg-[#2B303B] border border-[#323642] rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg px-2.5 py-2 text-[#F3F4F6] text-xs font-medium focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        <span>Cambia</span>
-                      </button>
+                        <option value="Tutti">Tutte ({comicsCollection.length})</option>
+                        <option value="Marvel">Marvel Comics ({comicsCollection.filter(c => c.category === 'Marvel').length})</option>
+                        <option value="DC">DC Comics ({comicsCollection.filter(c => c.category === 'DC').length})</option>
+                        <option value="Manga">Manga ({comicsCollection.filter(c => c.category === 'Manga').length})</option>
+                        <option value="Altro">Altro ({comicsCollection.filter(c => c.category === 'Altro').length})</option>
+                      </select>
                     </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                        <div className="md:col-span-5">
-                          <label className="block text-xs font-semibold text-[#D1D5DB] mb-1 flex items-center gap-1">
-                            <Filter className="w-3.5 h-3.5 text-[#F59E0B]" strokeWidth={1.75} /> 1. Categoria
-                          </label>
-                          <select
-                            value={selectedCategory}
-                            onChange={e => {
-                              setSelectedCategory(e.target.value as CategoryFilter);
-                              setIsDropdownOpen(false);
-                            }}
-                            className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg px-2.5 py-2 text-[#F3F4F6] text-xs font-medium focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
-                          >
-                            <option value="Tutti">Tutte ({comicsCollection.length})</option>
-                            <option value="Marvel">Marvel Comics ({comicsCollection.filter(c => c.category === 'Marvel').length})</option>
-                            <option value="DC">DC Comics ({comicsCollection.filter(c => c.category === 'DC').length})</option>
-                            <option value="Manga">Manga ({comicsCollection.filter(c => c.category === 'Manga').length})</option>
-                            <option value="Altro">Altro ({comicsCollection.filter(c => c.category === 'Altro').length})</option>
-                          </select>
-                        </div>
 
-                        <div className="md:col-span-7">
-                          <label className="block text-xs font-semibold text-[#D1D5DB] mb-1 flex items-center justify-between">
-                            <span>2. Fumetto in Collezione</span>
-                            <span className="text-[11px] text-[#F59E0B] font-mono">{filteredComics.length}</span>
-                          </label>
-                          <select
-                            value=""
-                            onChange={e => {
-                              const found = comicsCollection.find(c => c.id === Number(e.target.value));
-                              if (found) handleSelectComic(found);
-                            }}
-                            className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-xs font-medium focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
-                          >
-                            <option value="">-- Seleziona dalla lista ({filteredComics.length}) --</option>
-                            {filteredComics.map(c => (
-                              <option key={c.id} value={c.id}>
-                                {c.title} {c.issue_number ? '#' + c.issue_number : ''} ({c.publisher_name || c.category} • {c.month} {c.year} - {c.status})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
+                    <div className="md:col-span-7">
+                      <label className="block text-xs font-semibold text-[#D1D5DB] mb-1 flex items-center justify-between">
+                        <span>2. Aggiungi dalla Collezione</span>
+                        <span className="text-[11px] text-[#F59E0B] font-mono">{filteredComics.length}</span>
+                      </label>
+                      <select
+                        value=""
+                        onChange={e => {
+                          const found = comicsCollection.find(c => c.id === Number(e.target.value));
+                          if (found) handleAddComic(found);
+                        }}
+                        className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg px-3 py-2 text-[#F3F4F6] text-xs font-medium focus:outline-hidden focus:border-[#F59E0B] cursor-pointer"
+                      >
+                        <option value="">
+                          {selectedComics.length > 0
+                            ? `-- Aggiungi altro fumetto (${filteredComics.length}) --`
+                            : `-- Seleziona dalla lista (${filteredComics.length}) --`}
+                        </option>
+                        {filteredComics.map(c => {
+                          const alreadyPicked = selectedComicIds.has(c.id);
+                          return (
+                            <option key={c.id} value={c.id} disabled={alreadyPicked}>
+                              {alreadyPicked ? '[Selezionato] ' : ''}
+                              {c.title} {c.issue_number ? '#' + c.issue_number : ''} ({c.publisher_name || c.category} • {c.month} {c.year} - {c.status})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
 
-                      <div className="relative" ref={searchContainerRef}>
-                        <label className="block text-xs font-medium text-[#9CA3AF] mb-1">
-                          Oppure filtra per titolo:
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="text"
-                            placeholder="Cerca per titolo (es. Batman, Berserk, Spider-Man)..."
-                            value={comicSearchQuery}
-                            onChange={e => {
-                              setComicSearchQuery(e.target.value);
-                              setIsDropdownOpen(true);
-                            }}
-                            onFocus={() => setIsDropdownOpen(true)}
-                            className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg pl-9 pr-8 py-2 text-[#F3F4F6] text-xs focus:outline-hidden focus:border-[#F59E0B]"
-                          />
-                          <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-2" strokeWidth={1.75} />
+                  {/* Multi-select Search Filter */}
+                  <div className="relative" ref={searchContainerRef}>
+                    <label className="block text-xs font-medium text-[#9CA3AF] mb-1">
+                      Cerca e seleziona uno o più titoli:
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        placeholder="Cerca per titolo (es. Batman, Berserk, Spider-Man)..."
+                        value={comicSearchQuery}
+                        onChange={e => {
+                          setComicSearchQuery(e.target.value);
+                          setIsDropdownOpen(true);
+                        }}
+                        onFocus={() => setIsDropdownOpen(true)}
+                        className="w-full bg-[#13151A] border border-[#2F333E] rounded-lg pl-9 pr-8 py-2 text-[#F3F4F6] text-xs focus:outline-hidden focus:border-[#F59E0B]"
+                      />
+                      <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-2" strokeWidth={1.75} />
 
-                          {comicSearchQuery && (
+                      {comicSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComicSearchQuery('');
+                            setIsDropdownOpen(false);
+                          }}
+                          className="absolute right-2.5 top-2 text-[#6B7280] hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      )}
+                    </div>
+
+                    {isDropdownOpen && comicSearchQuery.trim() && (
+                      <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-[#1A1D24] border border-[#323642] rounded-xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
+                        <div className="bg-[#111216] px-3 py-1.5 border-b border-[#252831] text-[11px] text-[#9CA3AF] flex items-center justify-between gap-2">
+                          <span className="font-mono">
+                            {filteredComics.length} trovati · {selectedComics.length} selezionati
+                          </span>
+                          <div className="flex items-center gap-3">
                             <button
                               type="button"
                               onClick={() => {
-                                setComicSearchQuery('');
+                                setSaleType('custom');
+                                setCustomTitle(comicSearchQuery);
                                 setIsDropdownOpen(false);
                               }}
-                              className="absolute right-2.5 top-2 text-[#6B7280] hover:text-white cursor-pointer"
+                              className="text-[11px] text-[#F59E0B] hover:underline cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              Usa come esterno
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsDropdownOpen(false)}
+                              className="text-[11px] text-[#D1D5DB] hover:text-white font-semibold cursor-pointer"
+                            >
+                              Chiudi
+                            </button>
+                          </div>
+                        </div>
+                        {filteredComics.length === 0 ? (
+                          <div className="p-3 text-center text-xs text-[#9CA3AF]">
+                            Nessun fumetto trovato. Usa "Fumetto Non Registrato" per articoli esterni.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-[#252831]">
+                            {filteredComics.slice(0, 25).map((comic: PurchasedComic) => {
+                              const cover = getComicCoverUrl(comic);
+                              const isSelected = selectedComicIds.has(comic.id);
+                              return (
+                                <div
+                                  key={comic.id}
+                                  onPointerDown={(e) => {
+                                    e.preventDefault();
+                                    handleToggleComic(comic);
+                                  }}
+                                  className={`p-2.5 flex items-center gap-3 cursor-pointer transition-colors ${
+                                    isSelected ? 'bg-[#F59E0B]/10 hover:bg-[#F59E0B]/15' : 'hover:bg-[#22262F]'
+                                  }`}
+                                >
+                                  <div
+                                    className={`w-4.5 h-4.5 rounded border shrink-0 flex items-center justify-center ${
+                                      isSelected
+                                        ? 'bg-[#16A34A] border-[#16A34A] text-white'
+                                        : 'bg-[#111216] border-[#3F4452]'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                                  </div>
+
+                                  <div className="w-7 h-10 shrink-0 bg-[#111216] rounded border border-[#2F333E] overflow-hidden flex items-center justify-center">
+                                    {cover ? (
+                                      <img
+                                        src={cover}
+                                        alt={comic.title}
+                                        className="w-full h-full object-cover"
+                                        onError={(e) => {
+                                          handleCoverError(e, comic, () => {
+                                            (e.currentTarget as HTMLElement).style.display = 'none';
+                                          });
+                                        }}
+                                      />
+                                    ) : (
+                                      <BookOpen className="w-3.5 h-3.5 text-[#6B7280]" strokeWidth={1.5} />
+                                    )}
+                                  </div>
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-semibold text-[#F3F4F6] truncate">
+                                      {comic.title} {comic.issue_number ? `#${comic.issue_number}` : ''}
+                                    </div>
+                                    <div className="text-[10px] text-[#9CA3AF] mt-0.5 flex items-center gap-2">
+                                      <span>{comic.publisher_name || comic.category} • {comic.month} {comic.year} • {comic.status}</span>
+                                    </div>
+                                  </div>
+
+                                  {comic.purchase_price > 0 && (
+                                    <span className="text-[11px] font-mono text-[#4ADE80] shrink-0">
+                                      € {comic.purchase_price.toFixed(2).replace('.', ',')}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Selected Comics Tray */}
+                  {selectedComics.length > 0 && (
+                    <div className="rounded-xl bg-[#1A1D24] border border-[#2F333E] overflow-hidden">
+                      <div className="px-3 py-2 bg-[#111216] border-b border-[#252831] flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-semibold text-[#F3F4F6]">
+                            Fumetti inclusi ({selectedComics.length})
+                          </span>
+                          {totalSelectedPurchasePrice > 0 && (
+                            <span className="text-[11px] text-[#9CA3AF]">
+                              Acquisto tot:{' '}
+                              <strong className="text-[#4ADE80] font-mono">
+                                € {totalSelectedPurchasePrice.toFixed(2).replace('.', ',')}
+                              </strong>
+                            </span>
                           )}
                         </div>
 
-                        {isDropdownOpen && comicSearchQuery.trim() && (
-                          <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-[#1A1D24] border border-[#323642] rounded-xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
-                            <div className="bg-[#111216] px-3 py-1.5 border-b border-[#252831] text-[11px] text-[#9CA3AF] flex items-center justify-between">
-                              <span>{filteredComics.length} fumetti trovati</span>
+                        <div className="flex items-center gap-2">
+                          {totalSelectedPurchasePrice > 0 &&
+                            salePrice !== totalSelectedPurchasePrice.toFixed(2) && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setSaleType('custom');
-                                  setCustomTitle(comicSearchQuery);
-                                  setIsDropdownOpen(false);
+                                  setSalePrice(totalSelectedPurchasePrice.toFixed(2));
+                                  setIsPriceDirty(false);
                                 }}
-                                className="text-[11px] text-[#F59E0B] hover:underline cursor-pointer"
+                                className="px-2 py-0.5 rounded bg-[#16A34A]/15 hover:bg-[#16A34A]/25 border border-[#16A34A]/35 text-[11px] font-mono text-[#4ADE80] cursor-pointer"
                               >
-                                Usa come fumetto esterno
+                                Usa somma (€ {totalSelectedPurchasePrice.toFixed(2).replace('.', ',')})
+                              </button>
+                            )}
+                          {selectedComics.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsTitleDirty(false);
+                                setIsPriceDirty(false);
+                                applySelectionUpdate([], { forceAutoTitle: true, forceAutoPrice: true });
+                              }}
+                              className="text-[11px] text-[#9CA3AF] hover:text-[#EF4444] cursor-pointer"
+                            >
+                              Svuota
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="max-h-44 overflow-y-auto divide-y divide-[#252831]">
+                        {selectedComics.map((comic) => {
+                          const cover = getComicCoverUrl(comic);
+                          return (
+                            <div
+                              key={comic.id}
+                              className="px-3 py-2 flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-11 shrink-0 bg-[#111216] rounded border border-[#2F333E] overflow-hidden flex items-center justify-center">
+                                  {cover ? (
+                                    <img
+                                      src={cover}
+                                      alt={comic.title}
+                                      className="w-full h-full object-cover"
+                                      onError={(e) => {
+                                        handleCoverError(e, comic, () => {
+                                          (e.currentTarget as HTMLElement).style.display = 'none';
+                                        });
+                                      }}
+                                    />
+                                  ) : (
+                                    <BookOpen className="w-3.5 h-3.5 text-[#6B7280]" strokeWidth={1.5} />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className={`px-1.5 py-px rounded text-[10px] font-semibold border ${getCategoryBadgeClass(comic.category)}`}>
+                                      {comic.category}
+                                    </span>
+                                    <span className="text-xs font-semibold text-[#F3F4F6] truncate">
+                                      {comic.title} {comic.issue_number ? `#${comic.issue_number}` : ''}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-[#9CA3AF] mt-0.5 flex items-center gap-2">
+                                    <span>{comic.month} {comic.year}</span>
+                                    <span>•</span>
+                                    <span>
+                                      Pagato:{' '}
+                                      <strong className="text-[#4ADE80] font-mono">
+                                        € {(comic.purchase_price || 0).toFixed(2).replace('.', ',')}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveComic(comic.id)}
+                                title="Rimuovi dalla vendita"
+                                className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#EF4444]/10 shrink-0 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                               </button>
                             </div>
-                            {filteredComics.length === 0 ? (
-                              <div className="p-3 text-center text-xs text-[#9CA3AF]">
-                                Nessun fumetto trovato. Usa "Fumetto Non Registrato" per articoli esterni.
-                              </div>
-                            ) : (
-                              <div className="divide-y divide-[#252831]">
-                                {filteredComics.slice(0, 20).map((comic: PurchasedComic) => {
-                                  const cover = getComicCoverUrl(comic);
-                                  return (
-                                    <div
-                                      key={comic.id}
-                                      onPointerDown={(e) => { e.preventDefault(); handleSelectComic(comic); }}
-                                      onClick={() => handleSelectComic(comic)}
-                                      className="p-2.5 flex items-center gap-3 cursor-pointer hover:bg-[#22262F]"
-                                    >
-                                      <div className="w-7 h-10 shrink-0 bg-[#111216] rounded border border-[#2F333E] overflow-hidden flex items-center justify-center">
-                                        {cover ? (
-                                          <img
-                                            src={cover}
-                                            alt={comic.title}
-                                            className="w-full h-full object-cover"
-                                            onError={(e) => {
-                                              handleCoverError(e, comic, () => {
-                                                (e.currentTarget as HTMLElement).style.display = 'none';
-                                              });
-                                            }}
-                                          />
-                                        ) : (
-                                          <BookOpen className="w-3.5 h-3.5 text-[#6B7280]" strokeWidth={1.5} />
-                                        )}
-                                      </div>
-                                      <div className="min-w-0 flex-1">
-                                        <div className="text-xs font-semibold text-[#F3F4F6] truncate">{comic.title} {comic.issue_number ? `#${comic.issue_number}` : ''}</div>
-                                        <div className="text-[10px] text-[#9CA3AF] mt-0.5">
-                                          {comic.publisher_name || comic.category} • {comic.month} {comic.year} • {comic.status}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
-                  {selectedComic && (
+                  {/* Editable Bundle / Sale Title */}
+                  {selectedComics.length > 0 && (
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-[#D1D5DB] flex items-center justify-between">
+                        <span>Titolo vendita {selectedComics.length > 1 ? '/ Nome lotto' : ''} *</span>
+                        {isTitleDirty && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsTitleDirty(false);
+                              setBundleTitle(buildAutoSaleTitle(selectedComics));
+                            }}
+                            className="text-[11px] font-normal text-[#F59E0B] hover:underline cursor-pointer"
+                          >
+                            Ripristina automatico
+                          </button>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Es. Lotto Daredevil 1-5"
+                        value={bundleTitle}
+                        onChange={(e) => {
+                          setBundleTitle(e.target.value);
+                          setIsTitleDirty(true);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
+                      />
+                    </div>
+                  )}
+
+                  {selectedComics.length > 0 && (
                     <label className="flex items-center gap-2 pt-1 text-xs text-[#D1D5DB] cursor-pointer">
                       <input
                         type="checkbox"
@@ -910,7 +1189,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         onChange={(e) => setMarkAsSold(e.target.checked)}
                         className="rounded bg-[#13151A] border-[#2F333E] accent-[#16A34A] w-4 h-4"
                       />
-                      <span>Segna lo stato di questo fumetto come <strong>"Venduto"</strong> in archivio</span>
+                      <span>
+                        {selectedComics.length === 1
+                          ? <>Segna lo stato di questo fumetto come <strong>"Venduto"</strong> in archivio</>
+                          : <>Segna tutti i <strong>{selectedComics.length} fumetti</strong> selezionati come <strong>"Venduto"</strong> in archivio</>}
+                      </span>
                     </label>
                   )}
                 </div>
@@ -933,7 +1216,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
                   <label className="text-xs font-semibold text-[#D1D5DB] block mb-1">
-                    Prezzo di Vendita (€) *
+                    {saleType === 'registered' && selectedComics.length > 1
+                      ? 'Prezzo Totale di Vendita (€) *'
+                      : 'Prezzo di Vendita (€) *'}
                   </label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7280] text-xs">€</span>
@@ -944,7 +1229,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       required
                       placeholder="0.00"
                       value={salePrice}
-                      onChange={(e) => setSalePrice(e.target.value)}
+                      onChange={(e) => {
+                        setSalePrice(e.target.value);
+                        setIsPriceDirty(true);
+                      }}
                       className="w-full pl-7 pr-3 py-2 rounded-lg bg-[#13151A] border border-[#2F333E] text-xs font-mono font-bold text-[#4ADE80] placeholder-[#6B7280] focus:outline-hidden focus:border-[#F59E0B]"
                     />
                   </div>

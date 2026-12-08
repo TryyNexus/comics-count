@@ -704,13 +704,20 @@ function initDatabase() {
     }
   }
 
-  // Migrazione colonna comic_id per sales_refunds
+  // Migrazione colonna comic_id e comic_ids per sales_refunds
   const salesCols = db.prepare('PRAGMA table_info(sales_refunds)').all().map(c => c.name);
   if (!salesCols.includes('comic_id')) {
     try {
       db.exec('ALTER TABLE sales_refunds ADD COLUMN comic_id INTEGER;');
     } catch (err) {
       console.log('Nota migrazione colonna comic_id su sales_refunds:', err.message);
+    }
+  }
+  if (!salesCols.includes('comic_ids')) {
+    try {
+      db.exec('ALTER TABLE sales_refunds ADD COLUMN comic_ids TEXT;');
+    } catch (err) {
+      console.log('Nota migrazione colonna comic_ids su sales_refunds:', err.message);
     }
   }
 
