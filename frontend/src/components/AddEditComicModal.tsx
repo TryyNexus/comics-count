@@ -13,7 +13,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { api } from '../api';
-import { getComicCoverUrl } from '../utils/coverHelper';
+import { getComicCoverUrl, handleCoverError } from '../utils/coverHelper';
 
 interface AddEditComicModalProps {
   isOpen: boolean;
@@ -45,8 +45,36 @@ function resolvePublisherId(
   const pubRaw = (rawPublisher || '').trim();
   const titleRaw = (comicTitle || '').trim();
 
-  // 1. Esplicit match su editore / etichetta (priorità DC / Marvel / Manga prima di Panini generico)
+  // 1. Explicit match su editore / etichetta (priorità DC / Marvel / Manga prima di Panini generico)
   if (pubRaw && !/panini\s*\/\s*dc\s*\/\s*marvel/i.test(pubRaw)) {
+    if (/\bmirage\b/i.test(pubRaw)) {
+      const mirage = findByName('mirage comics');
+      if (mirage) return mirage.id;
+    }
+    if (/edizioni\s*bd/i.test(pubRaw)) {
+      const bd = findByName('edizioni bd');
+      if (bd) return bd.id;
+    }
+    if (/\bbao\b/i.test(pubRaw)) {
+      const bao = findByName('bao publishing');
+      if (bao) return bao.id;
+    }
+    if (/star\s*comics/i.test(pubRaw)) {
+      const star = findByName('star comics');
+      if (star) return star.id;
+    }
+    if (/j-?pop/i.test(pubRaw)) {
+      const jpop = findByName('j-pop');
+      if (jpop) return jpop.id;
+    }
+    if (/saldapress/i.test(pubRaw)) {
+      const salda = findByName('saldapress');
+      if (salda) return salda.id;
+    }
+    if (/bonelli/i.test(pubRaw)) {
+      const bonelli = findByName('sergio bonelli');
+      if (bonelli) return bonelli.id;
+    }
     if (/\bdc\b|dc\s*comics|rw[\s-]*lion|vertigo|black\s*label/i.test(pubRaw)) {
       const dc = findByName('dc');
       if (dc) return dc.id;
@@ -134,6 +162,8 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<MetadataSearchResult[]>([]);
+  const [selectedSourceTab, setSelectedSourceTab] = useState<string>('Tutti');
+  const [selectedResultTitle, setSelectedResultTitle] = useState<string>('');
   const [searchError, setSearchError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -184,6 +214,8 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
       setNotes('');
     }
     setSearchResults([]);
+    setSelectedSourceTab('Tutti');
+    setSelectedResultTitle('');
     setSearchError(null);
 
     const t = setTimeout(() => {
@@ -257,12 +289,13 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
     }
     setIsSearching(true);
     setSearchError(null);
+    setSelectedSourceTab('Tutti');
     try {
       const pubName = publishers.find(p => p.id === Number(publisherId))?.name || '';
       const results = await api.searchMetadata(title.trim(), issueNumber.trim(), pubName);
       setSearchResults(results);
       if (results.length === 0) {
-        setSearchError('Nessun risultato trovato. Puoi incollare un URL o caricare un file manualmente.');
+        setSearchError('Nessun risultato trovato sui siti degli editori o database. Puoi incollare un URL o caricare un file manualmente.');
       }
     } catch (e: any) {
       setSearchError(e.message || 'Errore nella ricerca');
@@ -272,6 +305,11 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   };
 
   const handleSelectResult = (res: MetadataSearchResult) => {
+    setSelectedResultTitle(res.title || '');
+    const isNewComic = !comicToEdit || !comicToEdit.id || comicToEdit.id <= 0;
+    if (res.title && (isNewComic || !title.trim())) {
+      setTitle(res.title);
+    }
     if (res.coverUrl) {
       setCoverUrl(res.coverUrl);
       setLocalCoverPath('');
@@ -399,7 +437,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
               <p className="text-xs text-[#9CA3AF]">
                 {comicToEdit && comicToEdit.id > 0
                   ? 'Le modifiche vengono salvate automaticamente in tempo reale'
-                  : 'Inserimento con ricerca metadati HoVistoCose, MangaDex e contabilità'}
+                  : 'Ricerca automatica su Panini, J-Pop, Star Comics, Mirage, Saldapress, Bonelli, HoVistoCose & Database'}
               </p>
             </div>
           </div>
@@ -514,12 +552,12 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                 {isSearching ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Ricerca su HoVistoCose, MangaDex e Open Library...</span>
+                    <span>Ricerca su Editori Ufficiali (Panini, J-Pop, Star Comics, Mirage...) e Database...</span>
                   </>
                 ) : (
                   <>
                     <Search className="w-4 h-4" strokeWidth={1.75} />
-                    <span>Cerca su HoVistoCose &amp; Database Online (ISBN/EAN e Copertina)</span>
+                    <span>Cerca su Editori Ufficiali, HoVistoCose &amp; Database (Titolo e Copertina)</span>
                   </>
                 )}
               </button>
@@ -530,62 +568,123 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                 </p>
               )}
 
-              {searchResults.length > 0 && (
-                <div className="mt-3 bg-[#16181E] p-3.5 rounded-xl border border-[#282B34]">
-                  <div className="flex items-center justify-between text-xs font-semibold text-[#D1D5DB] mb-2.5">
-                    <span>Risultati trovati ({searchResults.length})</span>
-                    <span className="text-[11px] text-[#4ADE80] font-mono">HoVistoCose / Metadata</span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {searchResults.map((res, i) => {
-                      const isSelected = coverUrl === res.coverUrl;
-                      const thumb = res.coverUrl && res.coverUrl.includes('hovistocose.it')
-                        ? `/api/proxy/image?url=${encodeURIComponent(res.coverUrl)}`
-                        : (res.thumbnailUrl || res.coverUrl);
+              {searchResults.length > 0 && (() => {
+                const sourceCounts = searchResults.reduce<Record<string, number>>((acc, r) => {
+                  const s = r.source || 'Altro';
+                  acc[s] = (acc[s] || 0) + 1;
+                  return acc;
+                }, {});
+                const visibleResults =
+                  selectedSourceTab === 'Tutti'
+                    ? searchResults
+                    : searchResults.filter(r => r.source === selectedSourceTab);
 
-                      return (
-                        <div
-                          key={i}
-                          onClick={() => handleSelectResult(res)}
-                          className={`relative border rounded-lg p-2 cursor-pointer flex flex-col justify-between ${
-                            isSelected
-                              ? 'bg-[#22262F] border-[#F59E0B] ring-1 ring-[#F59E0B]'
-                              : 'bg-[#111216] border-[#252831] hover:border-[#3F4452]'
+                return (
+                  <div className="mt-3 bg-[#16181E] p-3.5 rounded-xl border border-[#282B34] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#D1D5DB]">
+                      <span>Risultati trovati ({visibleResults.length})</span>
+                      {comicToEdit && comicToEdit.id > 0 && selectedResultTitle && selectedResultTitle.trim() !== title.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setTitle(selectedResultTitle)}
+                          className="text-[11px] font-medium text-[#F59E0B] hover:underline cursor-pointer truncate max-w-xs"
+                        >
+                          Applica anche titolo: &ldquo;{selectedResultTitle}&rdquo;
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSourceTab('Tutti')}
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer ${
+                          selectedSourceTab === 'Tutti'
+                            ? 'bg-[#22262F] text-[#F3F4F6] border-[#F59E0B]'
+                            : 'bg-[#111216] text-[#9CA3AF] border-[#252831] hover:text-[#F3F4F6]'
+                        }`}
+                      >
+                        Tutti <span className="font-mono text-[#F59E0B]">({searchResults.length})</span>
+                      </button>
+                      {Object.entries(sourceCounts).map(([src, count]) => (
+                        <button
+                          key={src}
+                          type="button"
+                          onClick={() => setSelectedSourceTab(src)}
+                          className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer ${
+                            selectedSourceTab === src
+                              ? 'bg-[#22262F] text-[#F3F4F6] border-[#F59E0B]'
+                              : 'bg-[#111216] text-[#9CA3AF] border-[#252831] hover:text-[#F3F4F6]'
                           }`}
                         >
-                          <div className="aspect-2/3 w-full bg-[#1A1D24] rounded overflow-hidden mb-2 relative">
-                            {thumb ? (
-                              <img src={thumb} alt={res.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-[#6B7280] text-[10px]">
-                                No Immagine
-                              </div>
-                            )}
-                            {isSelected && (
-                              <div className="absolute top-1.5 right-1.5 bg-[#F59E0B] rounded-full p-1 text-[#111216]">
-                                <Check className="w-3 h-3" strokeWidth={2.5} />
-                              </div>
-                            )}
-                          </div>
-                          <div>
-                            <div className="text-[11px] font-semibold text-[#F3F4F6] truncate" title={res.title}>
-                              {res.title}
-                            </div>
-                            <div className="text-[10px] text-[#9CA3AF] flex justify-between items-center mt-1">
-                              <span>{res.source}</span>
-                              {(res.price || res.coverPrice) && (
-                                <span className="font-mono text-[#4ADE80] font-semibold">
-                                  €{Number(res.price || res.coverPrice).toFixed(2)}
-                                </span>
+                          {src} <span className="font-mono text-[#9CA3AF]">({count})</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-h-88 overflow-y-auto pr-1">
+                      {visibleResults.map((res, i) => {
+                        const isSelected = Boolean(
+                          (res.coverUrl && coverUrl === res.coverUrl) ||
+                          (selectedResultTitle && res.title === selectedResultTitle && coverUrl === (res.coverUrl || ''))
+                        );
+                        const rawThumb = res.thumbnailUrl || res.coverUrl || undefined;
+                        const thumb = rawThumb ? getComicCoverUrl({ cover_url: rawThumb }) : null;
+
+                        return (
+                          <div
+                            key={`${res.source}-${i}`}
+                            onClick={() => handleSelectResult(res)}
+                            className={`relative border rounded-lg p-2 cursor-pointer flex flex-col justify-between ${
+                              isSelected
+                                ? 'bg-[#22262F] border-[#F59E0B] ring-1 ring-[#F59E0B]'
+                                : 'bg-[#111216] border-[#252831] hover:border-[#3F4452]'
+                            }`}
+                          >
+                            <div className="aspect-2/3 w-full bg-[#1A1D24] rounded overflow-hidden mb-2 relative">
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={res.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    handleCoverError(e, { cover_url: rawThumb }, () => {
+                                      (e.currentTarget as HTMLElement).style.display = 'none';
+                                    });
+                                  }}
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[#6B7280] text-[10px]">
+                                  No Immagine
+                                </div>
+                              )}
+                              {isSelected && (
+                                <div className="absolute top-1.5 right-1.5 bg-[#F59E0B] rounded-full p-1 text-[#111216]">
+                                  <Check className="w-3 h-3" strokeWidth={2.5} />
+                                </div>
                               )}
                             </div>
+                            <div>
+                              <div className="text-[11px] font-semibold text-[#F3F4F6] truncate" title={res.title}>
+                                {res.title}
+                              </div>
+                              <div className="text-[10px] text-[#9CA3AF] flex justify-between items-center mt-1 gap-1">
+                                <span className="truncate">{res.source}</span>
+                                {(res.price || res.coverPrice) && (
+                                  <span className="font-mono text-[#4ADE80] font-semibold shrink-0">
+                                    €{Number(res.price || res.coverPrice).toFixed(2)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
 

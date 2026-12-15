@@ -1,16 +1,22 @@
 import { Comic } from '../types';
 
+const PROXY_DOMAINS = ['hovistocose.it', 'panini.it', 'saldapress.com', 'starcomics.com'];
+
+function needsImageProxy(url: string): boolean {
+  const lower = url.toLowerCase();
+  return PROXY_DOMAINS.some((domain) => lower.includes(domain));
+}
+
 export function getComicCoverUrl(comic: Comic | { local_cover_path?: string; cover_url?: string }): string | null {
   if (comic.local_cover_path && comic.local_cover_path.trim()) {
     return comic.local_cover_path;
   }
   if (comic.cover_url && comic.cover_url.trim()) {
     const url = comic.cover_url.trim();
-    if (url.startsWith('/uploads')) {
+    if (url.startsWith('/uploads') || url.startsWith('/api/proxy/image') || url.startsWith('data:')) {
       return url;
     }
-    // If it's a HoVistoCose remote URL, route through backend proxy to avoid 403 Forbidden
-    if (url.includes('hovistocose.it')) {
+    if (needsImageProxy(url)) {
       return `/api/proxy/image?url=${encodeURIComponent(url)}`;
     }
     return url;
@@ -19,8 +25,8 @@ export function getComicCoverUrl(comic: Comic | { local_cover_path?: string; cov
 }
 
 /**
- * Fallback automatico in caso di errore di caricamento immagine (es. disco effimero Render riavviato).
- * Se l'immagine locale fallisce, tenta il ripristino dall'URL originale o dal proxy.
+ * Fallback automatico in caso di errore di caricamento immagine (es. disco effimero Render riavviato
+ * o blocco hotlink di un editore). Tenta il proxy backend con header Referer adeguato.
  */
 export function handleCoverError(
   e: React.SyntheticEvent<HTMLImageElement, Event>,
@@ -30,7 +36,6 @@ export function handleCoverError(
   const img = e.currentTarget;
   const currentSrc = img.src;
 
-  // Evita loop infiniti
   if (img.dataset.failedOnce === 'true') {
     if (onFinalFail) onFinalFail();
     else img.style.display = 'none';
@@ -39,13 +44,11 @@ export function handleCoverError(
 
   if (comic && comic.cover_url && comic.cover_url.trim()) {
     const rawUrl = comic.cover_url.trim();
-    let fallbackUrl = rawUrl;
+    const proxiedUrl = `/api/proxy/image?url=${encodeURIComponent(rawUrl)}`;
+    const fallbackUrl = needsImageProxy(rawUrl)
+      ? proxiedUrl
+      : (currentSrc.includes('/api/proxy/image') ? rawUrl : proxiedUrl);
 
-    if (rawUrl.includes('hovistocose.it')) {
-      fallbackUrl = `/api/proxy/image?url=${encodeURIComponent(rawUrl)}`;
-    }
-
-    // Se l'attuale src non è già l'URL fallback, prova il fallback
     if (!currentSrc.includes(fallbackUrl) && !currentSrc.endsWith(rawUrl)) {
       img.dataset.failedOnce = 'true';
       img.src = fallbackUrl;

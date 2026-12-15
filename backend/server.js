@@ -1248,10 +1248,10 @@ app.get('/api/stats/yearly-comparison', authMiddleware, (req, res) => {
 
 app.get('/api/metadata/search', async (req, res) => {
   try {
-    const { title, issue, publisher } = req.query;
+    const { title, issue, publisher, source } = req.query;
     if (!title) return res.status(400).json({ error: 'Titolo mancante' });
 
-    const results = await searchMetadata(title, issue || '', publisher || '');
+    const results = await searchMetadata(title, issue || '', publisher || '', source || 'all');
     res.json(results);
   } catch (e) {
     res.status(500).json({ error: e.message });

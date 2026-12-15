@@ -759,6 +759,9 @@ function initDatabase() {
     { name: 'J-Pop', color: '#f43f5e', description: 'J-Pop Manga / Edizioni BD' },
     { name: 'Sergio Bonelli', color: '#d97706', description: 'Sergio Bonelli Editore' },
     { name: 'Saldapress', color: '#06b6d4', description: 'Saldapress' },
+    { name: 'Mirage Comics', color: '#14b8a6', description: 'Mirage Comics' },
+    { name: 'Edizioni BD', color: '#a855f7', description: 'Edizioni BD' },
+    { name: 'Bao Publishing', color: '#f59e0b', description: 'BAO Publishing' },
     { name: 'Ordini / Usato', color: '#64748b', description: 'Vinted, Libraccio, eBay, HVC' },
     { name: 'Eventi / Fiere', color: '#ec4899', description: 'Comicon, Lucca Comics, firmacopie' },
     { name: 'Altro', color: '#94a3b8', description: 'Altre edizioni indipendenti o autoproduzioni' }
