@@ -167,26 +167,68 @@ async function httpRequestJson(url, options = {}) {
 }
 
 /**
- * Splits a user query into clean series name + optional issue/volume number.
+ * Splits a user query into series name, optional issue/volume number, optional variant suffix,
+ * short series+issue query, and combined query.
+ * Handles both trailing numbers ("Gachiakuta 18") and mid-string issues with variant suffixes
+ * ("DAREDEVIL #7 FLAVIANO 2-PART CONNECTING VARIANT").
  */
 function parseTitleAndIssue(rawTitle, rawIssue = '') {
   const titleTrim = String(rawTitle || '').trim();
   const issueTrim = String(rawIssue || '').replace(/^#/, '').trim();
 
   if (issueTrim) {
+    const cleanIssue = String(parseInt(issueTrim, 10) || issueTrim);
     return {
       seriesQuery: titleTrim,
-      issueNum: issueTrim,
-      combinedQuery: `${titleTrim} ${issueTrim}`.trim()
+      issueNum: cleanIssue,
+      variantQuery: '',
+      shortQuery: `${titleTrim} ${cleanIssue}`.trim(),
+      combinedQuery: `${titleTrim} ${cleanIssue}`.trim()
     };
   }
 
-  // Detect trailing issue/vol number in title: e.g. "Gachiakuta 18", "Batman #1", "DanDaDan Vol. 1"
-  const volMatch = titleTrim.match(/^(.+?)\s+(?:n\.?|vol\.?|volume|#)?\s*0*(\d{1,4})$/i);
-  if (volMatch && volMatch[1].trim().length >= 2) {
+  // 1. Mid-string explicit issue marker: e.g. "DAREDEVIL #7 FLAVIANO 2-PART CONNECTING VARIANT"
+  const midMarkerMatch = titleTrim.match(/^(.+?)\s+(?:#|n\.?\s*|vol\.?\s*|volume\s*)0*(\d{1,4})\b(.*)$/i);
+  if (midMarkerMatch && midMarkerMatch[1].trim().length >= 2) {
+    const s = midMarkerMatch[1].trim();
+    const num = midMarkerMatch[2];
+    const rest = midMarkerMatch[3].replace(/^[\s:,-]+/, '').trim();
     return {
-      seriesQuery: volMatch[1].trim(),
-      issueNum: volMatch[2],
+      seriesQuery: s,
+      issueNum: num,
+      variantQuery: rest,
+      shortQuery: `${s} ${num}`.trim(),
+      combinedQuery: titleTrim
+    };
+  }
+
+  // 2. Bare number followed by common variant/edition words
+  const midBareMatch = titleTrim.match(
+    /^(.+?)\s+0*(\d{1,4})\s+((?:cvr|cover|var|variant|incv|1:\d+|foil|blank|virgin|connecting|homage|sketch|facsimile|2nd|3rd|4th|second|third|printing|tp|hc|omnibus)\b.*)$/i
+  );
+  if (midBareMatch && midBareMatch[1].trim().length >= 2) {
+    const s = midBareMatch[1].trim();
+    const num = midBareMatch[2];
+    const rest = midBareMatch[3].trim();
+    return {
+      seriesQuery: s,
+      issueNum: num,
+      variantQuery: rest,
+      shortQuery: `${s} ${num}`.trim(),
+      combinedQuery: titleTrim
+    };
+  }
+
+  // 3. Trailing issue/vol number: e.g. "Gachiakuta 18", "Batman #1", "DanDaDan Vol. 1"
+  const trailingMatch = titleTrim.match(/^(.+?)\s+(?:n\.?|vol\.?|volume|#)?\s*0*(\d{1,4})$/i);
+  if (trailingMatch && trailingMatch[1].trim().length >= 2) {
+    const s = trailingMatch[1].trim();
+    const num = trailingMatch[2];
+    return {
+      seriesQuery: s,
+      issueNum: num,
+      variantQuery: '',
+      shortQuery: `${s} ${num}`.trim(),
       combinedQuery: titleTrim
     };
   }
@@ -194,8 +236,25 @@ function parseTitleAndIssue(rawTitle, rawIssue = '') {
   return {
     seriesQuery: titleTrim,
     issueNum: '',
+    variantQuery: '',
+    shortQuery: titleTrim,
     combinedQuery: titleTrim
   };
+}
+
+async function runQueryCascade(tryQuery, queries = []) {
+  const tried = new Set();
+  for (const q of queries) {
+    const clean = String(q || '').trim();
+    const key = clean.toLowerCase();
+    if (!clean || tried.has(key)) continue;
+    tried.add(key);
+    const res = await tryQuery(clean);
+    if (Array.isArray(res) && res.length > 0) {
+      return res;
+    }
+  }
+  return [];
 }
 
 // -------------------------------------------------------------
@@ -435,14 +494,10 @@ async function searchPanini(combinedQ, seriesQ) {
       });
   };
 
-  let results = await tryQuery(combinedQ);
-  if (results.length === 0 && seriesQ && seriesQ !== combinedQ) {
-    results = await tryQuery(seriesQ);
-  }
-  return results;
+  return runQueryCascade(tryQuery, [combinedQ, seriesQ]);
 }
 
-async function searchStarComics(combinedQ, seriesQ) {
+async function searchStarComics(combinedQ, seriesQ, shortQ = '') {
   const tryQuery = async (q) => {
     const url = `https://www.starcomics.com/ricerca-fumetti?q=${encodeURIComponent(q)}`;
     const res = await httpRequestText(url, {
@@ -480,14 +535,10 @@ async function searchStarComics(combinedQ, seriesQ) {
     return results;
   };
 
-  let results = await tryQuery(combinedQ);
-  if (results.length === 0 && seriesQ && seriesQ !== combinedQ) {
-    results = await tryQuery(seriesQ);
-  }
-  return results;
+  return runQueryCascade(tryQuery, [combinedQ, shortQ, seriesQ]);
 }
 
-async function searchShopifyPublisher(baseUrl, sourceName, publisherName, combinedQ, seriesQ) {
+async function searchShopifyPublisher(baseUrl, sourceName, publisherName, combinedQ, seriesQ, shortQ = '') {
   const tryQuery = async (q) => {
     const url = `${baseUrl}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=6`;
     const data = await httpRequestJson(url, {
@@ -518,14 +569,90 @@ async function searchShopifyPublisher(baseUrl, sourceName, publisherName, combin
     });
   };
 
-  let results = await tryQuery(combinedQ);
-  if (results.length === 0 && seriesQ && seriesQ !== combinedQ) {
-    results = await tryQuery(seriesQ);
-  }
-  return results;
+  return runQueryCascade(tryQuery, [combinedQ, shortQ, seriesQ]);
 }
 
-async function searchMirageComics(combinedQ, seriesQ) {
+function cleanUsComicTitle(rawTitle = '') {
+  return decodeHtmlEntities(rawTitle)
+    .replace(/\s*\((?:Release\s+Date:\s*)?\d{2}\/\d{2}\/\d{4}\)/gi, '')
+    .replace(/\s+\[\s*signed[^\]]*\]/gi, '')
+    .trim();
+}
+
+function extractUsBarcode(p) {
+  const alt = String(p.featured_image?.alt || '');
+  const img = String(p.featured_image?.url || p.image || '');
+  const tags = Array.isArray(p.tags) ? p.tags.join(' ') : String(p.tags || '');
+  const hay = `${alt} ${img} ${tags}`;
+  const m17 = hay.match(/\b(\d{17})\b/);
+  if (m17) return m17[1];
+  const m13 = hay.match(/\b(\d{12,13})\b/);
+  return m13 ? m13[1] : null;
+}
+
+async function searchUsPreviewsCatalog(combinedQ, shortQ, seriesQ) {
+  const queryStore = async (baseUrl) => {
+    const tryOne = async (q) => {
+      const url = `${baseUrl}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=6`;
+      const data = await httpRequestJson(url, {
+        timeout: 6500,
+        headers: { 'Referer': `${baseUrl}/` }
+      });
+      const products = data?.resources?.results?.products;
+      if (!Array.isArray(products)) return [];
+
+      const seriesTokens = seriesQ
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 2);
+
+      const mapped = [];
+      for (const p of products) {
+        const title = cleanUsComicTitle(p.title || '');
+        if (!title) continue;
+        const tLower = title.toLowerCase();
+        if (seriesTokens.length > 0 && !seriesTokens.every((tok) => tLower.includes(tok))) {
+          continue;
+        }
+        const rawImg = normalizeUrl(p.featured_image?.url || p.image || '', baseUrl);
+        const priceNum = p.price !== undefined && p.price !== null ? parseFloat(String(p.price)) : null;
+        const barcode = extractUsBarcode(p);
+        const vendor = String(p.vendor || '').trim();
+        const inferredPub = vendor || inferPaniniLinePublisher(title, p.url || '');
+
+        mapped.push({
+          source: 'Catalogo USA / Variant',
+          title,
+          publisher: inferredPub,
+          isbn: barcode,
+          ean: barcode,
+          price: Number.isFinite(priceNum) ? priceNum : null,
+          coverPrice: Number.isFinite(priceNum) ? priceNum : null,
+          coverUrl: rawImg,
+          thumbnailUrl: rawImg
+        });
+      }
+      return mapped;
+    };
+
+    return runQueryCascade(tryOne, [combinedQ, shortQ, seriesQ]);
+  };
+
+  const settled = await Promise.allSettled([
+    queryStore('https://shop.thirdeyecomics.com'),
+    queryStore('https://goldenapplecomics.com')
+  ]);
+
+  const out = [];
+  for (const s of settled) {
+    if (s.status === 'fulfilled' && Array.isArray(s.value)) {
+      out.push(...s.value);
+    }
+  }
+  return out;
+}
+
+async function searchMirageComics(combinedQ, seriesQ, shortQ = '') {
   const tryQuery = async (q) => {
     const url = `https://miragecomics.com/wp-json/wc/store/v1/products?search=${encodeURIComponent(q)}&per_page=6`;
     const data = await httpRequestJson(url, {
@@ -558,14 +685,10 @@ async function searchMirageComics(combinedQ, seriesQ) {
     });
   };
 
-  let results = await tryQuery(combinedQ);
-  if (results.length === 0 && seriesQ && seriesQ !== combinedQ) {
-    results = await tryQuery(seriesQ);
-  }
-  return results;
+  return runQueryCascade(tryQuery, [combinedQ, shortQ, seriesQ]);
 }
 
-async function searchSaldapress(combinedQ, seriesQ) {
+async function searchSaldapress(combinedQ, seriesQ, shortQ = '') {
   const tryQuery = async (q) => {
     const cleanSlug = q.replace(/\//g, ' ').replace(/\s+/g, ' ').trim();
     if (!cleanSlug) return [];
@@ -606,14 +729,10 @@ async function searchSaldapress(combinedQ, seriesQ) {
     return results;
   };
 
-  let results = await tryQuery(combinedQ);
-  if (results.length === 0 && seriesQ && seriesQ !== combinedQ) {
-    results = await tryQuery(seriesQ);
-  }
-  return results;
+  return runQueryCascade(tryQuery, [combinedQ, shortQ, seriesQ]);
 }
 
-async function searchWordPressProducts(baseUrl, sourceName, publisherName, combinedQ, seriesQ) {
+async function searchWordPressProducts(baseUrl, sourceName, publisherName, combinedQ, seriesQ, shortQ = '') {
   const tryQuery = async (q) => {
     const url = `${baseUrl}/wp-json/wp/v2/product?search=${encodeURIComponent(q)}&per_page=4&_embed=wp:featuredmedia`;
     const data = await httpRequestJson(url, {
@@ -635,11 +754,7 @@ async function searchWordPressProducts(baseUrl, sourceName, publisherName, combi
     });
   };
 
-  let results = await tryQuery(combinedQ);
-  if (results.length === 0 && seriesQ && seriesQ !== combinedQ) {
-    results = await tryQuery(seriesQ);
-  }
-  return results;
+  return runQueryCascade(tryQuery, [combinedQ, shortQ, seriesQ]);
 }
 
 // -------------------------------------------------------------
@@ -803,10 +918,11 @@ const OFFICIAL_COMIC_SOURCES = new Set([
   'Saldapress',
   'Sergio Bonelli',
   'Bao Publishing',
+  'Catalogo USA / Variant',
   'MangaDex'
 ]);
 
-function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = '') {
+function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = '', variantQuery = '') {
   const titleStr = String(item.title || '').toLowerCase();
   const seriesTokens = seriesQuery
     .toLowerCase()
@@ -818,7 +934,7 @@ function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = ''
     if (titleStr.includes(tok)) matchedWords++;
   }
 
-  // Drop totally unrelated items when query has multiple clear keywords
+  // Drop totally unrelated items when query has clear series keywords
   if (seriesTokens.length > 0 && matchedWords === 0) {
     return -100;
   }
@@ -834,8 +950,19 @@ function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = ''
     if (issueRegex.test(titleStr)) {
       score += 40;
     } else if (/\b\d+\b/.test(titleStr)) {
-      // Slightly penalize a different volume number when a specific number was asked
       score -= 8;
+    }
+  }
+
+  if (variantQuery) {
+    const variantTokens = variantQuery
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2);
+    for (const vt of variantTokens) {
+      if (titleStr.includes(vt)) {
+        score += 14;
+      }
     }
   }
 
@@ -843,8 +970,8 @@ function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = ''
   if (OFFICIAL_COMIC_SOURCES.has(item.source)) score += 18;
   if (item.source === 'HoVistoCose') score += 12;
 
-  if (selectedPublisher) {
-    const sp = selectedPublisher.toLowerCase();
+  const sp = String(selectedPublisher || '').trim().toLowerCase();
+  if (sp && sp !== 'altro' && sp !== 'tutti') {
     const ip = String(item.publisher || '').toLowerCase();
     const isrc = String(item.source || '').toLowerCase();
     if (ip.includes(sp) || isrc.includes(sp) || (sp === 'dc' && isrc === 'panini comics')) {
@@ -862,7 +989,7 @@ function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = ''
 }
 
 async function searchMetadataDetailed(title, issue = '', publisher = '', sourceFilter = 'all') {
-  const { seriesQuery, issueNum, combinedQuery } = parseTitleAndIssue(title, issue);
+  const { seriesQuery, issueNum, variantQuery, shortQuery, combinedQuery } = parseTitleAndIssue(title, issue);
   if (!combinedQuery) return { results: [], hvcStatus: 'empty' };
 
   let gbKey = null;
@@ -873,17 +1000,18 @@ async function searchMetadataDetailed(title, issue = '', publisher = '', sourceF
 
   const hvcPromise = searchHoVistoCoseWithStatus(combinedQuery);
   const otherTasks = [
-    searchPanini(combinedQuery, seriesQuery),
-    searchStarComics(combinedQuery, seriesQuery),
-    searchShopifyPublisher('https://j-pop.it', 'J-Pop', 'J-Pop', combinedQuery, seriesQuery),
-    searchShopifyPublisher('https://edizionibd.it', 'Edizioni BD', 'Edizioni BD', combinedQuery, seriesQuery),
-    searchMirageComics(combinedQuery, seriesQuery),
-    searchSaldapress(combinedQuery, seriesQuery),
-    searchWordPressProducts('https://www.sergiobonelli.it', 'Sergio Bonelli', 'Sergio Bonelli', combinedQuery, seriesQuery),
-    searchWordPressProducts('https://baopublishing.it', 'Bao Publishing', 'Bao Publishing', combinedQuery, seriesQuery),
+    searchPanini(combinedQuery, seriesQuery, shortQuery),
+    searchUsPreviewsCatalog(combinedQuery, shortQuery, seriesQuery),
+    searchStarComics(combinedQuery, seriesQuery, shortQuery),
+    searchShopifyPublisher('https://j-pop.it', 'J-Pop', 'J-Pop', combinedQuery, seriesQuery, shortQuery),
+    searchShopifyPublisher('https://edizionibd.it', 'Edizioni BD', 'Edizioni BD', combinedQuery, seriesQuery, shortQuery),
+    searchMirageComics(combinedQuery, seriesQuery, shortQuery),
+    searchSaldapress(combinedQuery, seriesQuery, shortQuery),
+    searchWordPressProducts('https://www.sergiobonelli.it', 'Sergio Bonelli', 'Sergio Bonelli', combinedQuery, seriesQuery, shortQuery),
+    searchWordPressProducts('https://baopublishing.it', 'Bao Publishing', 'Bao Publishing', combinedQuery, seriesQuery, shortQuery),
     searchMangaDex(seriesQuery, issueNum),
-    searchOpenLibrary(combinedQuery),
-    searchGoogleBooks(combinedQuery, gbKey)
+    searchOpenLibrary(shortQuery || combinedQuery),
+    searchGoogleBooks(shortQuery || combinedQuery, gbKey)
   ];
 
   const [hvcSettled, ...settled] = await Promise.allSettled([hvcPromise, ...otherTasks]);
@@ -906,7 +1034,7 @@ async function searchMetadataDetailed(title, issue = '', publisher = '', sourceF
   const scored = allResults
     .map((item) => ({
       item,
-      score: scoreMetadataResult(item, seriesQuery, issueNum, publisher)
+      score: scoreMetadataResult(item, seriesQuery, issueNum, publisher, variantQuery)
     }))
     .filter((entry) => entry.score > -50);
 
@@ -953,7 +1081,7 @@ function fetchRemoteImageStream(imageUrl, maxRedirects = 5) {
         const client = urlObj.protocol === 'https:' ? https : http;
         const headers = {
           'User-Agent': DEFAULT_UA,
-          'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          'Accept': 'image/jpeg,image/png,image/webp,image/*;q=0.8',
           'Referer': currentUrl.includes('hovistocose.it')
             ? 'https://www.hovistocose.it/'
             : `${urlObj.protocol}//${urlObj.host}/`
