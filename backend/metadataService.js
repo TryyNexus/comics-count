@@ -250,7 +250,12 @@ async function executeHvcQuery(cleanQ) {
       }
     });
 
-    if (!res.ok || !res.data || res.data.length < 500) return [];
+    if (res.status === 403) {
+      return { results: [], blocked: true };
+    }
+    if (!res.ok || !res.data || res.data.length < 500) {
+      return { results: [], blocked: false };
+    }
     const html = res.data;
 
     const imgMap = {};
@@ -311,41 +316,53 @@ async function executeHvcQuery(cleanQ) {
       });
     }
 
-    return results;
+    return { results, blocked: false };
   } catch {
-    return [];
+    return { results: [], blocked: false };
   }
 }
 
-async function searchHoVistoCose(query) {
+async function searchHoVistoCoseWithStatus(query) {
   try {
-    if (!query || typeof query !== 'string') return [];
+    if (!query || typeof query !== 'string') return { results: [], status: 'empty' };
 
     const cleanQ = query.replace(/[#,-]+/g, ' ').replace(/\s+/g, ' ').trim();
-    let results = await executeHvcQuery(cleanQ);
+    let attempt = await executeHvcQuery(cleanQ);
+    let results = attempt.results;
+    let blocked = attempt.blocked;
 
-    if (results.length === 0) {
+    if (!blocked && results.length === 0) {
       const core = extractCoreQuery(query);
       if (core && core.toLowerCase() !== cleanQ.toLowerCase()) {
-        results = await executeHvcQuery(core);
+        attempt = await executeHvcQuery(core);
+        results = attempt.results;
+        blocked = blocked || attempt.blocked;
       }
     }
 
-    if (results.length === 0) {
+    if (!blocked && results.length === 0) {
       const words = cleanQ.split(' ');
       if (words.length > 3) {
-        results = await executeHvcQuery(words.slice(0, 3).join(' '));
+        attempt = await executeHvcQuery(words.slice(0, 3).join(' '));
+        results = attempt.results;
+        blocked = blocked || attempt.blocked;
       }
     }
 
     if (results.length > 0) {
       results.sort((a, b) => scoreHvcMatch(b.title, query) - scoreHvcMatch(a.title, query));
+      return { results, status: 'ok' };
     }
 
-    return results;
+    return { results: [], status: blocked ? 'blocked' : 'empty' };
   } catch {
-    return [];
+    return { results: [], status: 'empty' };
   }
+}
+
+async function searchHoVistoCose(query) {
+  const { results } = await searchHoVistoCoseWithStatus(query);
+  return results;
 }
 
 // -------------------------------------------------------------
@@ -824,7 +841,7 @@ function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = ''
 
   if (item.coverUrl) score += 25;
   if (OFFICIAL_COMIC_SOURCES.has(item.source)) score += 18;
-  if (item.source === 'HoVistoCose') score += 6;
+  if (item.source === 'HoVistoCose') score += 12;
 
   if (selectedPublisher) {
     const sp = selectedPublisher.toLowerCase();
@@ -833,14 +850,20 @@ function scoreMetadataResult(item, seriesQuery, issueNum, selectedPublisher = ''
     if (ip.includes(sp) || isrc.includes(sp) || (sp === 'dc' && isrc === 'panini comics')) {
       score += 20;
     }
+    if (
+      item.source === 'MangaDex' &&
+      /\b(dc|marvel|mirage|saldapress|bonelli)\b/i.test(sp)
+    ) {
+      score -= 25;
+    }
   }
 
   return score;
 }
 
-async function searchMetadata(title, issue = '', publisher = '', sourceFilter = 'all') {
+async function searchMetadataDetailed(title, issue = '', publisher = '', sourceFilter = 'all') {
   const { seriesQuery, issueNum, combinedQuery } = parseTitleAndIssue(title, issue);
-  if (!combinedQuery) return [];
+  if (!combinedQuery) return { results: [], hvcStatus: 'empty' };
 
   let gbKey = null;
   try {
@@ -848,8 +871,8 @@ async function searchMetadata(title, issue = '', publisher = '', sourceFilter = 
     gbKey = row ? row.value : null;
   } catch {}
 
-  const tasks = [
-    searchHoVistoCose(combinedQuery),
+  const hvcPromise = searchHoVistoCoseWithStatus(combinedQuery);
+  const otherTasks = [
     searchPanini(combinedQuery, seriesQuery),
     searchStarComics(combinedQuery, seriesQuery),
     searchShopifyPublisher('https://j-pop.it', 'J-Pop', 'J-Pop', combinedQuery, seriesQuery),
@@ -863,8 +886,12 @@ async function searchMetadata(title, issue = '', publisher = '', sourceFilter = 
     searchGoogleBooks(combinedQuery, gbKey)
   ];
 
-  const settled = await Promise.allSettled(tasks);
-  let allResults = [];
+  const [hvcSettled, ...settled] = await Promise.allSettled([hvcPromise, ...otherTasks]);
+  const hvcOut = hvcSettled.status === 'fulfilled' && hvcSettled.value
+    ? hvcSettled.value
+    : { results: [], status: 'empty' };
+
+  let allResults = [...(hvcOut.results || [])];
   for (const s of settled) {
     if (s.status === 'fulfilled' && Array.isArray(s.value)) {
       allResults.push(...s.value);
@@ -876,7 +903,6 @@ async function searchMetadata(title, issue = '', publisher = '', sourceFilter = 
     allResults = allResults.filter((r) => String(r.source || '').toLowerCase() === fLower);
   }
 
-  // Score & filter out irrelevant noise
   const scored = allResults
     .map((item) => ({
       item,
@@ -901,7 +927,15 @@ async function searchMetadata(title, issue = '', publisher = '', sourceFilter = 
     }
   }
 
-  return unique.slice(0, 16);
+  return {
+    results: unique.slice(0, 16),
+    hvcStatus: hvcOut.status || 'empty'
+  };
+}
+
+async function searchMetadata(title, issue = '', publisher = '', sourceFilter = 'all') {
+  const { results } = await searchMetadataDetailed(title, issue, publisher, sourceFilter);
+  return results;
 }
 
 // -------------------------------------------------------------
@@ -1007,6 +1041,7 @@ async function downloadAndCacheCover(imageUrl, comicId = 'temp') {
 
 module.exports = {
   searchMetadata,
+  searchMetadataDetailed,
   searchHoVistoCose,
   downloadAndCacheCover,
   fetchRemoteImageStream,

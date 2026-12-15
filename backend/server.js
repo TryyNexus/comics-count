@@ -18,7 +18,7 @@ const {
 const { authMiddleware, generateToken } = require('./auth');
 const { importExcel, findOneDriveExcelPath } = require('./excelImporter');
 const { exportToExcel, exportToJson } = require('./excelExporter');
-const { searchMetadata, downloadAndCacheCover, fetchRemoteImageStream, COVERS_DIR } = require('./metadataService');
+const { searchMetadata, searchMetadataDetailed, downloadAndCacheCover, fetchRemoteImageStream, COVERS_DIR } = require('./metadataService');
 const { startTunnel, getTunnelUrl, getTunnelStatus } = require('./tunnelService');
 const {
   initCloudSync,
@@ -1251,7 +1251,8 @@ app.get('/api/metadata/search', async (req, res) => {
     const { title, issue, publisher, source } = req.query;
     if (!title) return res.status(400).json({ error: 'Titolo mancante' });
 
-    const results = await searchMetadata(title, issue || '', publisher || '', source || 'all');
+    const { results, hvcStatus } = await searchMetadataDetailed(title, issue || '', publisher || '', source || 'all');
+    res.setHeader('X-Hvc-Status', hvcStatus || 'empty');
     res.json(results);
   } catch (e) {
     res.status(500).json({ error: e.message });

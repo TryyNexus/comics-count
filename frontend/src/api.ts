@@ -381,6 +381,21 @@ export const api = {
     return res.json();
   },
 
+  searchMetadataWithMeta: async (
+    title: string,
+    issue?: string,
+    publisher?: string
+  ): Promise<{ results: MetadataSearchResult[]; hvcStatus: string }> => {
+    const q = new URLSearchParams({ title });
+    if (issue) q.append('issue', issue);
+    if (publisher) q.append('publisher', publisher);
+    const res = await fetch(`${API_BASE}/metadata/search?${q.toString()}`);
+    if (!res.ok) throw new Error('Errore nella ricerca dei metadati');
+    const hvcStatus = res.headers.get('X-Hvc-Status') || 'empty';
+    const results = await res.json();
+    return { results, hvcStatus };
+  },
+
   cacheCover: async (imageUrl: string, comicId?: number): Promise<{ localPath: string; coverUrl: string }> => {
     const res = await fetch(`${API_BASE}/metadata/save-cover`, {
       method: 'POST',

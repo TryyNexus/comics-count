@@ -163,6 +163,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<MetadataSearchResult[]>([]);
   const [selectedSourceTab, setSelectedSourceTab] = useState<string>('Tutti');
+  const [hvcStatus, setHvcStatus] = useState<string>('empty');
   const [selectedResultTitle, setSelectedResultTitle] = useState<string>('');
   const [searchError, setSearchError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -215,6 +216,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
     }
     setSearchResults([]);
     setSelectedSourceTab('Tutti');
+    setHvcStatus('empty');
     setSelectedResultTitle('');
     setSearchError(null);
 
@@ -292,10 +294,15 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
     setSelectedSourceTab('Tutti');
     try {
       const pubName = publishers.find(p => p.id === Number(publisherId))?.name || '';
-      const results = await api.searchMetadata(title.trim(), issueNumber.trim(), pubName);
+      const { results, hvcStatus: nextHvcStatus } = await api.searchMetadataWithMeta(
+        title.trim(),
+        issueNumber.trim(),
+        pubName
+      );
+      setHvcStatus(nextHvcStatus);
       setSearchResults(results);
       if (results.length === 0) {
-        setSearchError('Nessun risultato trovato sui siti degli editori o database. Puoi incollare un URL o caricare un file manualmente.');
+        setSearchError('Nessun risultato trovato su HoVistoCose, siti editori o database. Puoi incollare un URL o caricare un file manualmente.');
       }
     } catch (e: any) {
       setSearchError(e.message || 'Errore nella ricerca');
@@ -399,6 +406,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
   };
 
   const googleImagesUrl = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${title} ${issueNumber} comic cover`)}`;
+  const hvcSearchUrl = `https://www.hovistocose.it/search/?q=${encodeURIComponent(`${title} ${issueNumber}`.trim() || 'fumetti')}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
@@ -437,7 +445,7 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
               <p className="text-xs text-[#9CA3AF]">
                 {comicToEdit && comicToEdit.id > 0
                   ? 'Le modifiche vengono salvate automaticamente in tempo reale'
-                  : 'Ricerca automatica su Panini, J-Pop, Star Comics, Mirage, Saldapress, Bonelli, HoVistoCose & Database'}
+                  : 'Ricerca automatica su HoVistoCose, Panini, J-Pop, Star Comics, Mirage, Saldapress, Bonelli & Database'}
               </p>
             </div>
           </div>
@@ -458,15 +466,26 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                 <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Dati principali e ricerca metadati</span>
               </span>
-              <a
-                href={googleImagesUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs text-[#9CA3AF] hover:text-[#F3F4F6] inline-flex items-center gap-1"
-              >
-                <span>Google Immagini</span>
-                <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
-              </a>
+              <div className="flex items-center gap-3">
+                <a
+                  href={hvcSearchUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-[#F59E0B] hover:text-[#FBBF24] inline-flex items-center gap-1 font-medium"
+                >
+                  <span>HoVistoCose</span>
+                  <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                </a>
+                <a
+                  href={googleImagesUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-[#9CA3AF] hover:text-[#F3F4F6] inline-flex items-center gap-1"
+                >
+                  <span>Google Immagini</span>
+                  <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                </a>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -552,12 +571,12 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                 {isSearching ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Ricerca su Editori Ufficiali (Panini, J-Pop, Star Comics, Mirage...) e Database...</span>
+                    <span>Ricerca su HoVistoCose, Panini, J-Pop, Star Comics, Mirage e Database...</span>
                   </>
                 ) : (
                   <>
                     <Search className="w-4 h-4" strokeWidth={1.75} />
-                    <span>Cerca su Editori Ufficiali, HoVistoCose &amp; Database (Titolo e Copertina)</span>
+                    <span>Cerca su HoVistoCose, Siti Editori (Panini, J-Pop, Star, Mirage...) &amp; Database</span>
                   </>
                 )}
               </button>
@@ -574,6 +593,11 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                   acc[s] = (acc[s] || 0) + 1;
                   return acc;
                 }, {});
+                const orderedSources = Object.entries(sourceCounts).sort(([a], [b]) => {
+                  if (a === 'HoVistoCose') return -1;
+                  if (b === 'HoVistoCose') return 1;
+                  return 0;
+                });
                 const visibleResults =
                   selectedSourceTab === 'Tutti'
                     ? searchResults
@@ -606,7 +630,25 @@ export const AddEditComicModal: React.FC<AddEditComicModalProps> = ({
                       >
                         Tutti <span className="font-mono text-[#F59E0B]">({searchResults.length})</span>
                       </button>
-                      {Object.entries(sourceCounts).map(([src, count]) => (
+                      {!sourceCounts['HoVistoCose'] && (
+                        <a
+                          href={hvcSearchUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={hvcStatus === 'blocked'
+                            ? 'HoVistoCose blocca temporaneamente l\'IP del server cloud (403). Clicca per aprire la ricerca diretta dal tuo browser.'
+                            : 'Nessun risultato su HoVistoCose per questa ricerca. Clicca per verificare sul sito.'}
+                          className="px-2 py-1 rounded-md text-[11px] font-medium border bg-[#111216] text-[#F59E0B] border-[#F59E0B]/35 hover:bg-[#22262F] inline-flex items-center gap-1"
+                        >
+                          <span>
+                            {hvcStatus === 'blocked'
+                              ? 'HoVistoCose (IP cloud bloccato · Apri)'
+                              : 'HoVistoCose (0)'}
+                          </span>
+                          <ExternalLink className="w-2.5 h-2.5" strokeWidth={1.75} />
+                        </a>
+                      )}
+                      {orderedSources.map(([src, count]) => (
                         <button
                           key={src}
                           type="button"
